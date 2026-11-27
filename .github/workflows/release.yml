@@ -45,21 +45,19 @@ jobs:
 
       - name: Package linux + windows archives
         working-directory: go/dist
-        env:
-          VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
-            tar -czf "NoteAI-${VERSION}-linux-${arch}.tar.gz" "note-ai-linux-${arch}"
-            zip -j -q "NoteAI-${VERSION}-windows-${arch}.zip" "note-ai-windows-${arch}.exe"
+            tar -czf "NoteAI-linux-${arch}.tar.gz" "note-ai-linux-${arch}"
+            zip -j -q "NoteAI-windows-${arch}.zip" "note-ai-windows-${arch}.exe"
           done
 
       - uses: actions/upload-artifact@v4
         with:
           name: unix-assets
           path: |
-            go/dist/NoteAI-*-linux-*.tar.gz
-            go/dist/NoteAI-*-windows-*.zip
+            go/dist/NoteAI-linux-*.tar.gz
+            go/dist/NoteAI-windows-*.zip
           if-no-files-found: error
 
   macos:
@@ -93,8 +91,8 @@ jobs:
         run: |
           set -euo pipefail
           ./build.sh
-          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-${VERSION}-macos-arm64.zip"
-          zip -j -q "dist/NoteAI-${VERSION}-macos-arm64-cli.zip" "dist/note-ai-darwin-arm64"
+          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-macos-arm64.zip"
+          zip -j -q "dist/NoteAI-macos-arm64-cli.zip" "dist/note-ai-darwin-arm64"
 
       - name: Build amd64 assets
         working-directory: go
@@ -104,13 +102,13 @@ jobs:
         run: |
           set -euo pipefail
           ./build.sh
-          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-${VERSION}-macos-amd64.zip"
-          zip -j -q "dist/NoteAI-${VERSION}-macos-amd64-cli.zip" "dist/note-ai-darwin-amd64"
+          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-macos-amd64.zip"
+          zip -j -q "dist/NoteAI-macos-amd64-cli.zip" "dist/note-ai-darwin-amd64"
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-assets
-          path: go/dist/NoteAI-*-macos-*.zip
+          path: go/dist/NoteAI-macos-*.zip
           if-no-files-found: error
 
   release:

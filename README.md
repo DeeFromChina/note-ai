@@ -1,43 +1,54 @@
 # Note AI
 
-把一场聊了很久的对话，自动整理成一份能从头读到尾的文档。
+Note AI 是一款面向 PC 的知识管理工具，解决 DeepSeek 会话中断：本地存历史，断了自动续写。
 
-## 这是什么
+## 解决什么问题
 
-平时用 AI 聊天，聊着聊着结论就散落在几十条问答里了。想回头找「我们到底聊出了什么」，只能一条条往上翻。
+DeepSeek 的规则是：历史会话、以及上下文已经很长的会话，都要求你新建一个会话再提问。这意味着聊到一半就被迫中断，之前聊清楚的结论、已排除的选项、还没解决的问题，都要重新交代一遍。
 
-Note AI 解决的就是这件事：你正常提问，它正常回答；每次回答完，它会顺手把整段讨论重新归纳一遍，在右侧生成一份**会持续长大的主题文档**——包括主题概述、讨论目录、核心观点、还没想清楚的问题、以及下一步建议。
+Note AI 为这个场景而做：会话记录存在本地，不依赖 DeepSeek 保存历史，会话失效时自动新建会话把上下文接上。
 
-于是你不需要自己记笔记，聊到哪，文档就跟到哪。
+- 历史会话不能接着提问，只能新开会话从头讲一遍
+- 上下文超长后被要求新建会话，前面的讨论无法延续
+- 换会话时，之前的结论、待办和未解问题全部丢失
 
-它还能顺带解决两件事：
+## 它怎么做
 
-- **不受单次对话的长度限制**：官方网页端聊长了会忘记前文，这里会一直在同一个话题里接着聊，不会突然失忆。
-- **想开新话题也不用心虚**：右侧那份文档就是上一轮的完整结论，复制到新会话里，等于把背景一次性交接完。
+- **会话记录存在本地**：每一轮问答都写进本机数据目录，历史由自己保管，不受网页端会话策略影响
+- **断了自动续写**：当 DeepSeek 判定当前会话不可用（历史会话或上下文超长）时，它会自动新建会话，把「主题摘要 + 最近几轮对话 + 当前问题」重新注入，接着往下写，你感知不到中断
+- **会话全文摘要**：每轮回答后，它把整段讨论重新归纳成一份持续更新的主题文档，含主题概述、讨论目录、核心观点、未解问题和下一步建议，同时输出机器可读的 json 与人类可读的 markdown。这份文档就是整个会话的全文摘要，留档、换工具、开新话题，直接复制走就行
 
 ## 适合谁
 
-- 用 AI 做调研、写方案、理思路，但聊完就散、事后要重新翻记录的人
-- 喜欢把讨论沉淀成文档，而不是留在聊天框里的人
-- 想在本地留一份自己的资料、不想都放在别人服务器上的人
+- 用 DeepSeek 做长线调研、写方案、理思路，经常撞上「请新建会话」的人
+- 需要把讨论沉淀成文档，而不是让它留在聊天框里的人
+- 想在本地留一份自己的资料，不愿意都放在别人服务器上的人
+
+## 有什么特别
+
+- 开源免费，数据全部写在本机，天然自托管，只有主动提问时才把这一轮问题发给模型
+- 提供 macOS、Windows、Linux 安装包与命令行版，数据目录可整体备份、迁移到新电脑
+- 开箱可直接绑定 DeepSeek 账号，也可不配置先用本地演示回答熟悉界面
 
 ## 下载
 
-打开 [最新版本下载页](../../releases/latest)，在页面底部的 **Assets** 里按你的电脑选一个：
+按你的电脑选一个，点一下就开始下载（都是最新版本）：
 
-| 你的电脑 | 该下哪个文件 |
+| 你的电脑 | 下载 |
 | --- | --- |
-| Mac（Apple 芯片，M1 / M2 / M3 / M4） | `NoteAI-x.x.x-macos-arm64.zip` |
-| Mac（Intel 芯片） | `NoteAI-x.x.x-macos-amd64.zip` |
-| Mac，只想用命令行、不要应用图标 | `NoteAI-x.x.x-macos-arm64-cli.zip`（Intel 机型选 `-amd64-cli`） |
-| Windows（绝大多数电脑） | `NoteAI-x.x.x-windows-amd64.zip` |
-| Windows（ARM 设备，如部分轻薄本） | `NoteAI-x.x.x-windows-arm64.zip` |
-| Linux（常见服务器 / 桌面） | `NoteAI-x.x.x-linux-amd64.tar.gz` |
-| Linux（ARM 设备） | `NoteAI-x.x.x-linux-arm64.tar.gz` |
+| Mac（Apple 芯片，M1 / M2 / M3 / M4） | [NoteAI-macos-arm64.zip](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-macos-arm64.zip) |
+| Mac（Intel 芯片） | [NoteAI-macos-amd64.zip](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-macos-amd64.zip) |
+| Mac，只想用命令行、不要应用图标 | [NoteAI-macos-arm64-cli.zip](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-macos-arm64-cli.zip)（Intel 机型用 [amd64 版](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-macos-amd64-cli.zip)） |
+| Windows（绝大多数电脑） | [NoteAI-windows-amd64.zip](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-windows-amd64.zip) |
+| Windows（ARM 设备，如部分轻薄本） | [NoteAI-windows-arm64.zip](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-windows-arm64.zip) |
+| Linux（常见服务器 / 桌面） | [NoteAI-linux-amd64.tar.gz](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-linux-amd64.tar.gz) |
+| Linux（ARM 设备） | [NoteAI-linux-arm64.tar.gz](https://github.com/DeeFromChina/note-ai/releases/latest/download/NoteAI-linux-arm64.tar.gz) |
 
 > 不确定自己的 Mac 是哪一种？点左上角苹果图标 →「关于本机」，看「芯片」一栏：写着 Apple M 开头的选 arm64，写着 Intel 的选 amd64。
 
-下载页里的 `SHA256SUMS.txt` 是校验文件，用来确认下载完整、没被改动过（用法见下面的 Q&A）。
+想看看历史版本、或者手动挑文件，可以去 [全部版本列表](https://github.com/DeeFromChina/note-ai/releases)。
+
+每个版本都附有 `SHA256SUMS.txt`，用来确认下载完整、没被改动过（用法见下面的 Q&A）。
 
 ## 开始使用
 
@@ -60,7 +71,7 @@ Note AI 解决的就是这件事：你正常提问，它正常回答；每次回
 ### Linux
 
 ```bash
-tar -xzf NoteAI-x.x.x-linux-amd64.tar.gz
+tar -xzf NoteAI-linux-amd64.tar.gz
 chmod +x note-ai-linux-amd64
 ./note-ai-linux-amd64
 ```
@@ -169,7 +180,7 @@ Mac 和 Windows 版本会把日志写到数据目录里的 `note-ai.log`，最�
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt     # Mac / Linux
-certutil -hashfile NoteAI-x.x.x-windows-amd64.zip SHA256    # Windows
+certutil -hashfile NoteAI-windows-amd64.zip SHA256    # Windows
 ```
 
 把输出的那串字符和 `SHA256SUMS.txt` 里对应的一行对比，一致就说明文件完好。
