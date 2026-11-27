@@ -1,0 +1,87 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Settings struct {
+	APIKey         string
+	BaseURL        string
+	Model          string
+	TimeoutSeconds int
+	DataDir        string
+	SingleUser     bool
+}
+
+func LoadDotEnv(path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || !strings.Contains(trimmed, "=") {
+			continue
+		}
+		parts := strings.SplitN(trimmed, "=", 2)
+		key := strings.TrimSpace(parts[0])
+		value := strings.Trim(strings.TrimSpace(parts[1]), `"'`)
+		if _, exists := os.LookupEnv(key); !exists {
+			_ = os.Setenv(key, value)
+		}
+	}
+}
+
+func FromEnv(projectRoot string) Settings {
+	LoadDotEnv(filepath.Join(projectRoot, ".env"))
+
+	dataDirValue := os.Getenv("NOTE_AI_DATA_DIR")
+	if dataDirValue == "" {
+		dataDirValue = "data"
+	}
+	if !filepath.IsAbs(dataDirValue) {
+		dataDirValue = filepath.Join(projectRoot, dataDirValue)
+	}
+
+	timeout := 60
+	if raw := os.Getenv("LLM_TIMEOUT_SECONDS"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			timeout = parsed
+		}
+	}
+
+	baseURL := os.Getenv("LLM_BASE_URL")
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	modelName := os.Getenv("LLM_MODEL")
+	if modelName == "" {
+		modelName = "gpt-4o-mini"
+	}
+
+	return Settings{
+		APIKey:         os.Getenv("LLM_API_KEY"),
+		BaseURL:        baseURL,
+		Model:          modelName,
+		TimeoutSeconds: timeout,
+		DataDir:        dataDirValue,
+		SingleUser:     envFlag("NOTE_AI_SINGLE_USER", false),
+	}
+}
+
+func envFlag(name string, fallback bool) bool {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return fallback
+}

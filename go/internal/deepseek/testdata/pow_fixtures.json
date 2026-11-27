@@ -1,0 +1,30 @@
+[
+  {
+    "input": "",
+    "hash": "e594808bc5b7151ac160c6d39a02e0a8e261ed588578403099e3561dc40c26b3"
+  },
+  {
+    "input": "a",
+    "hash": "910e595ccfd4af1264d04251f7273f7c28badc11e7de64c0e960419f416ed236"
+  },
+  {
+    "input": "abc",
+    "hash": "f841106c601ce9be9bc38525e90d4178d47f21dd8eb9f238fc55ffaa4ca94506"
+  },
+  {
+    "input": "test_1234_0",
+    "hash": "e5aa1f03d79ee911f652c7d891c1fef379ae47a178e59785aa464124bfb48b08"
+  },
+  {
+    "input": "salt_1750000000_0",
+    "hash": "c1279c39f60c7bef6229900d74cf79cc85ae28b1255dd3962ca0a72d55111fc5"
+  },
+  {
+    "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "hash": "41b0a09661e724ea607529785d4c01492aa145e7f62f82af0d52cf25cb569f2a"
+  },
+  {
+    "input": "中文测试_0",
+    "hash": "d80afb8c75e4ac343b9204e748c21878b9aa61a91473b8be03142d612cfa426b"
+  }
+]

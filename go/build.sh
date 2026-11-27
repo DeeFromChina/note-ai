@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+OUT_DIR="${OUT_DIR:-dist}"
+mkdir -p "$OUT_DIR"
+
+VERSION="${VERSION:-dev}"
+LDFLAGS="-s -w"
+
+APP_NAME="Note AI"
+BUNDLE_ID="com.noteai.app"
+
+build() {
+  local goos="$1" goarch="$2" name="$3"
+  echo "building ${goos}/${goarch} -> ${OUT_DIR}/${name}"
+  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+    go build -trimpath -ldflags "$LDFLAGS" \
+    -o "${OUT_DIR}/${name}" ./cmd/note-ai
+}
+
+build darwin  arm64 "note-ai-darwin-arm64"
+build darwin  amd64 "note-ai-darwin-amd64"
+build windows amd64 "note-ai-windows-amd64.exe"
+build windows arm64 "note-ai-windows-arm64.exe"
+build linux   amd64 "note-ai-linux-amd64"
+build linux   arm64 "note-ai-linux-arm64"
+
+package_macos_app() {
+  local arch="$1"
+  local source="${OUT_DIR}/note-ai-darwin-${arch}"
+  local app_dir="${OUT_DIR}/${APP_NAME}.app"
+
+  echo "packaging ${app_dir} (${arch})"
+  rm -rf "$app_dir"
+  mkdir -p "${app_dir}/Contents/MacOS" "${app_dir}/Contents/Resources"
+  cp "$source" "${app_dir}/Contents/MacOS/note-ai"
+  chmod +x "${app_dir}/Contents/MacOS/note-ai"
+
+  if [ -f ".env.example" ]; then
+    cp ".env.example" "${app_dir}/Contents/Resources/.env"
+  fi
+
+  cat > "${app_dir}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>${APP_NAME}</string>
+	<key>CFBundleDisplayName</key>
+	<string>${APP_NAME}</string>
+	<key>CFBundleIdentifier</key>
+	<string>${BUNDLE_ID}</string>
+	<key>CFBundleExecutable</key>
+	<string>note-ai</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${VERSION}</string>
+	<key>CFBundleVersion</key>
+	<string>${VERSION}</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>
+PLIST
+
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || \
+      echo "codesign skipped (ad-hoc signing unavailable)"
+  fi
+}
+
+if [ "$(uname -s)" = "Darwin" ]; then
+  APP_ARCH="${APP_ARCH:-$(uname -m)}"
+  case "$APP_ARCH" in
+    arm64) package_macos_app arm64 ;;
+    *) package_macos_app amd64 ;;
+  esac
+fi
+
+echo
+echo "artifacts (version: ${VERSION}):"
+ls -lh "$OUT_DIR"

@@ -1,0 +1,360 @@
+{
+  "parse_response_id": [
+    {
+      "input": "resp_session-1|42",
+      "out": [
+        "session-1",
+        42
+      ]
+    },
+    {
+      "input": "resp_session-1",
+      "out": [
+        "session-1",
+        null
+      ]
+    },
+    {
+      "input": "session-1|42",
+      "out": [
+        "session-1",
+        42
+      ]
+    },
+    {
+      "input": "resp_resp_x|7",
+      "out": [
+        "resp_x",
+        7
+      ]
+    },
+    {
+      "input": "resp_session|abc",
+      "out": [
+        "session",
+        null
+      ]
+    },
+    {
+      "input": "resp_|42",
+      "out": [
+        "",
+        42
+      ]
+    },
+    {
+      "input": "",
+      "out": [
+        "",
+        null
+      ]
+    },
+    {
+      "input": "resp_session| -3",
+      "out": [
+        "session",
+        -3
+      ]
+    },
+    {
+      "input": "plain",
+      "out": [
+        "plain",
+        null
+      ]
+    }
+  ],
+  "build_response_id": [
+    {
+      "session": "session-1",
+      "mid": 42,
+      "out": "resp_session-1|42"
+    },
+    {
+      "session": "session-1",
+      "mid": null,
+      "out": "resp_session-1"
+    },
+    {
+      "session": "resp_session-1",
+      "mid": 42,
+      "out": "resp_session-1|42"
+    },
+    {
+      "session": "",
+      "mid": null,
+      "out": "resp_"
+    },
+    {
+      "session": "session-1",
+      "mid": -3,
+      "out": "resp_session-1|-3"
+    }
+  ],
+  "flatten_text": [
+    {
+      "input": "hello",
+      "out": "hello"
+    },
+    {
+      "input": [
+        "a",
+        "b"
+      ],
+      "out": "a\nb"
+    },
+    {
+      "input": [
+        {
+          "text": "x"
+        },
+        {
+          "content": "y"
+        }
+      ],
+      "out": "x\ny"
+    },
+    {
+      "input": {
+        "text": "z"
+      },
+      "out": "z"
+    },
+    {
+      "input": 12,
+      "out": ""
+    },
+    {
+      "input": null,
+      "out": ""
+    },
+    {
+      "input": [],
+      "out": ""
+    },
+    {
+      "input": "",
+      "out": ""
+    }
+  ],
+  "normalize_input_item": [
+    {
+      "input": "hi",
+      "out": [
+        "user",
+        "hi"
+      ]
+    },
+    {
+      "input": {
+        "role": "user",
+        "content": "q"
+      },
+      "out": [
+        "user",
+        "q"
+      ]
+    },
+    {
+      "input": {
+        "role": "assistant",
+        "content": "a"
+      },
+      "out": [
+        "assistant",
+        "a"
+      ]
+    },
+    {
+      "input": {
+        "type": "function_call_output",
+        "output": "r"
+      },
+      "out": [
+        "tool",
+        "r"
+      ]
+    },
+    {
+      "input": {
+        "role": "user",
+        "content": ""
+      },
+      "out": null
+    },
+    {
+      "input": 12,
+      "out": null
+    },
+    {
+      "input": {
+        "role": "user",
+        "content": [
+          {
+            "text": "p"
+          }
+        ]
+      },
+      "out": [
+        "user",
+        "p"
+      ]
+    }
+  ],
+  "estimate_tokens": [
+    {
+      "input": "",
+      "out": 0
+    },
+    {
+      "input": "a",
+      "out": 1
+    },
+    {
+      "input": "abc",
+      "out": 1
+    },
+    {
+      "input": "abcdefghi",
+      "out": 3
+    },
+    {
+      "input": "  中文  ",
+      "out": 1
+    },
+    {
+      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "out": 10
+    }
+  ],
+  "parse_request": [
+    {
+      "input": {
+        "input": "hello"
+      },
+      "out": {
+        "session_id": "fcfd666f36684c26",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hello",
+            "created_at": "2026-11-26T15:45:36.573327+00:00"
+          }
+        ],
+        "question": "hello",
+        "instructions": "",
+        "stream": false,
+        "model": "deepseek-chat",
+        "previous_response_id": ""
+      }
+    },
+    {
+      "input": {
+        "input": [
+          {
+            "role": "user",
+            "content": "q1"
+          },
+          {
+            "role": "assistant",
+            "content": "a1"
+          },
+          {
+            "role": "user",
+            "content": "q2"
+          }
+        ]
+      },
+      "out": {
+        "session_id": "eef6764e0ef34079",
+        "messages": [
+          {
+            "role": "user",
+            "content": "q1",
+            "created_at": "2026-11-26T15:45:36.573476+00:00"
+          },
+          {
+            "role": "assistant",
+            "content": "a1",
+            "created_at": "2026-11-26T15:45:36.573479+00:00"
+          },
+          {
+            "role": "user",
+            "content": "q2",
+            "created_at": "2026-11-26T15:45:36.573481+00:00"
+          }
+        ],
+        "question": "q2",
+        "instructions": "",
+        "stream": false,
+        "model": "deepseek-chat",
+        "previous_response_id": ""
+      }
+    },
+    {
+      "input": {
+        "input": "q",
+        "previous_response_id": "resp_sess|9",
+        "instructions": "sys",
+        "stream": true,
+        "model": "m"
+      },
+      "out": {
+        "session_id": "sess",
+        "messages": [
+          {
+            "role": "user",
+            "content": "q",
+            "created_at": "2026-11-26T15:45:36.573505+00:00"
+          }
+        ],
+        "question": "q",
+        "instructions": "sys",
+        "stream": true,
+        "model": "m",
+        "previous_response_id": "resp_sess|9"
+      }
+    },
+    {
+      "input": {
+        "input": [
+          "a",
+          {
+            "role": "assistant",
+            "content": "b"
+          }
+        ],
+        "conversation": "conv-1"
+      },
+      "out": {
+        "session_id": "conv-1",
+        "messages": [
+          {
+            "role": "user",
+            "content": "a",
+            "created_at": "2026-11-26T15:45:36.573513+00:00"
+          },
+          {
+            "role": "assistant",
+            "content": "b",
+            "created_at": "2026-11-26T15:45:36.573515+00:00"
+          }
+        ],
+        "question": "a",
+        "instructions": "",
+        "stream": false,
+        "model": "deepseek-chat",
+        "previous_response_id": ""
+      }
+    }
+  ],
+  "render_sse": [
+    {
+      "event": "response.created",
+      "data": {
+        "a": 1
+      },
+      "out": "event: response.created\ndata: {\"a\": 1}\n\n"
+    }
+  ]
+}

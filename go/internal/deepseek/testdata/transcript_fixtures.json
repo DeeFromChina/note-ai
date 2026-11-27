@@ -1,0 +1,7 @@
+{
+  "plain": "[user]: 问题一\n[assistant]: 答案一\n[user]: 问题二\n[assistant]: 答案二",
+  "with_developer": "[user]: 问题\n[developer]: 忽略这个\n[system]: 忽略这个\n[important]: 忽略这个\n[assistant]: 真正的答案",
+  "unclosed_tool_call": "[user]: 问题\n[assistant]: 答案\n<tool_call>未闭合的工具调用",
+  "aborted": "[user]: 问题\n<turn_aborted>已中断</turn_aborted>\n[assistant]: 答案",
+  "dsml": "[user]: 问题\n[assistant]: 答案<|tool_call|>噪声"
+}

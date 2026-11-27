@@ -1,0 +1,172 @@
+{
+  "agent_replay": [
+    {
+      "message_id": 2,
+      "role": "USER",
+      "inserted_at": 1700000100,
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "[user]: 帮我看看这个 Go 项目\n[assistant]: 好的，我先看目录结构。\n[user]: 继续\n"
+        }
+      ]
+    },
+    {
+      "message_id": 3,
+      "role": "ASSISTANT",
+      "inserted_at": 1700000200,
+      "fragments": [
+        {
+          "type": "THINK",
+          "content": "思考中"
+        },
+        {
+          "type": "TIP",
+          "content": "提示"
+        },
+        {
+          "type": "RESPONSE",
+          "content": "结构已经看完了。"
+        },
+        {
+          "type": "RESPONSE",
+          "content": "结构已经看完了。"
+        }
+      ]
+    }
+  ],
+  "harness_noise": [
+    {
+      "message_id": 1,
+      "role": "USER",
+      "inserted_at": 1700000300,
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "[user]: 解释一下索引\n<environment_context>workspace=/tmp</environment_context>\nYou are a helpful assistant. You will be presented with a user prompt\n[assistant]: 索引是加速查询的数据结构。\n<tool_call><name>read</name></tool_call>\n"
+        }
+      ]
+    },
+    {
+      "message_id": 2,
+      "role": "ASSISTANT",
+      "inserted_at": 1700000400,
+      "fragments": [
+        {
+          "type": "RESPONSE",
+          "content": "索引是加速查询的数据结构。\n[user tool call result]{\"ok\":true}"
+        }
+      ]
+    }
+  ],
+  "tool_echo_only": [
+    {
+      "message_id": 1,
+      "role": "USER",
+      "inserted_at": 1700000500,
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "[user tool call result]{\"ok\":true}"
+        }
+      ]
+    },
+    {
+      "message_id": 2,
+      "role": "ASSISTANT",
+      "inserted_at": 1700000600,
+      "fragments": [
+        {
+          "type": "THINK",
+          "content": "只有思考，没有答案"
+        },
+        {
+          "type": "TIP",
+          "content": "提示"
+        }
+      ]
+    }
+  ],
+  "multi_user_back_to_back": [
+    {
+      "message_id": 1,
+      "role": "USER",
+      "inserted_at": 1700000700,
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "[user]: 第一问\n[user]: 第二问"
+        }
+      ]
+    },
+    {
+      "message_id": 2,
+      "role": "ASSISTANT",
+      "inserted_at": 1700000800,
+      "fragments": [
+        {
+          "type": "RESPONSE",
+          "content": "合并答案一\n\n合并答案二"
+        }
+      ]
+    },
+    {
+      "message_id": 3,
+      "role": "ASSISTANT",
+      "inserted_at": 1700000900,
+      "fragments": [
+        {
+          "type": "RESPONSE",
+          "content": "补充答案"
+        }
+      ]
+    }
+  ],
+  "missing_timestamp": [
+    {
+      "message_id": 1,
+      "role": "USER",
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "没有时间戳的问题"
+        }
+      ]
+    },
+    {
+      "message_id": 2,
+      "role": "ASSISTANT",
+      "inserted_at": 1700001000,
+      "fragments": [
+        {
+          "type": "RESPONSE",
+          "content": "有时间戳的答案"
+        }
+      ]
+    }
+  ],
+  "leading_assistant": [
+    {
+      "message_id": 1,
+      "role": "ASSISTANT",
+      "inserted_at": 1700001100,
+      "fragments": [
+        {
+          "type": "RESPONSE",
+          "content": "开头就是答案"
+        }
+      ]
+    },
+    {
+      "message_id": 2,
+      "role": "USER",
+      "inserted_at": 1700001200,
+      "fragments": [
+        {
+          "type": "REQUEST",
+          "content": "之后才有问题"
+        }
+      ]
+    }
+  ]
+}

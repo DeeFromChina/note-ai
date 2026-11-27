@@ -1,0 +1,144 @@
+[
+  {
+    "sse": "event: ready\ndata: {\"request_message_id\": 11, \"chat_session_id\": \"cs-1\"}\n\nevent: message\ndata: {\"p\": \"response/fragments/-1/content\", \"o\": \"APPEND\", \"v\": \"你\"}\n\nevent: message\ndata: {\"p\": \"response/fragments/-1/content\", \"o\": \"APPEND\", \"v\": \"好\"}\n\nevent: title\ndata: {\"content\": \"问候\"}\n\n",
+    "deltas": [],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": "cs-1",
+      "title": "问候",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": null,
+      "accumulated_token_usage": -1
+    }
+  },
+  {
+    "sse": "event: message\ndata: {\"p\": \"response\", \"o\": \"BATCH\", \"v\": [{\"p\": \"fragments\", \"o\": \"SET\", \"v\": [{\"type\": \"THINK\", \"content\": \"思考\"}, {\"type\": \"RESPONSE\", \"content\": \"回答\"}]}]}\n\nevent: message\ndata: {\"p\": \"response/fragments/0/content\", \"o\": \"APPEND\", \"v\": \"更多\"}\n\n",
+    "deltas": [
+      {
+        "kind": "thinking",
+        "text": "思考"
+      },
+      {
+        "kind": "response",
+        "text": "回答"
+      },
+      {
+        "kind": "thinking",
+        "text": "更多"
+      }
+    ],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": null,
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": null,
+      "accumulated_token_usage": -1
+    }
+  },
+  {
+    "sse": "event: message\ndata: {\"p\": \"response\", \"o\": \"SET\", \"v\": {\"message_id\": 88, \"chat_session_id\": \"cs-2\", \"accumulated_token_usage\": 120, \"has_pending_fragment\": true}}\n\nevent: close\ndata: {\"click_behavior\": \"continue\"}\n\n",
+    "deltas": [],
+    "meta": {
+      "message_id": 88,
+      "chat_session_id": "cs-2",
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": true,
+      "incomplete_message": false,
+      "close": {
+        "click_behavior": "continue"
+      },
+      "hint": null,
+      "accumulated_token_usage": 120
+    }
+  },
+  {
+    "sse": "event: hint\ndata: {\"type\": \"error\", \"content\": \"boom\", \"finish_reason\": \"stop\"}\n\n",
+    "deltas": [],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": null,
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": {
+        "type": "error",
+        "content": "boom",
+        "finish_reason": "stop"
+      },
+      "accumulated_token_usage": -1
+    }
+  },
+  {
+    "sse": "event: message\ndata: {\"p\": \"response/fragments\", \"o\": \"SET\", \"v\": [{\"type\": \"RESPONSE\", \"content\": \"甲\"}]}\n\nevent: message\ndata: {\"p\": \"response/fragments/-1/content\", \"o\": \"APPEND\", \"v\": \"乙\"}\n\n",
+    "deltas": [
+      {
+        "kind": "response",
+        "text": "甲"
+      },
+      {
+        "kind": "response",
+        "text": "乙"
+      }
+    ],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": null,
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": null,
+      "accumulated_token_usage": -1
+    }
+  },
+  {
+    "sse": "event: session_id\ndata: {\"id\": \"cs-3\"}\n\nevent: update_session\ndata: {\"chat_session_id\": \"cs-4\"}\n\n",
+    "deltas": [],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": "cs-4",
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": null,
+      "accumulated_token_usage": -1
+    }
+  },
+  {
+    "sse": "event: message\ndata: {\"p\": \"response\", \"o\": \"SET\", \"v\": {\"response\": {\"fragments\": [{\"type\": \"REASONING\", \"content\": \"推理\"}]}}}\n\nevent: message\ndata: {\"p\": \"response/response/fragments/0/content\", \"o\": \"APPEND\", \"v\": \"续\"}\n\n",
+    "deltas": [
+      {
+        "kind": "thinking",
+        "text": "推理"
+      },
+      {
+        "kind": "thinking",
+        "text": "续"
+      }
+    ],
+    "meta": {
+      "message_id": null,
+      "chat_session_id": null,
+      "title": "",
+      "auto_continue": false,
+      "has_pending_fragment": false,
+      "incomplete_message": false,
+      "close": null,
+      "hint": null,
+      "accumulated_token_usage": -1
+    }
+  }
+]

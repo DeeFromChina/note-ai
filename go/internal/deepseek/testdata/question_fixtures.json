@@ -1,0 +1,9 @@
+{
+  "transcript": "[user]: 第一问\n[assistant]: 第一答\n[user]: 第二问",
+  "tool_result": "[user tool call result]{\"ok\":true}",
+  "tool_instruction": "[tool instruction]do something",
+  "harness_prompt": "Generate a concise UI title for this conversation",
+  "with_sections": "真正的问题\n[important]: 忽略\n[developer]: 忽略\n<permissions>忽略",
+  "with_env": "<environment_context>workspace=/tmp</environment_context>\n真正的问题",
+  "plain": "就是一句普通的问题"
+}

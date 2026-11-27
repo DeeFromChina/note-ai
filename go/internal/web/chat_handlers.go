@@ -1,0 +1,194 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"noteai/internal/chat"
+	"noteai/internal/deepseek"
+	"noteai/internal/responses"
+)
+
+func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	user := s.currentUser(r)
+	if user == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先登录"})
+		return
+	}
+
+	var payload map[string]any
+	if err := decodeJSONBody(r, &payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json body"})
+		return
+	}
+
+	sessionID := strings.TrimSpace(asText(payload["session_id"]))
+	if sessionID == "" {
+		sessionID = time.Now().Format("session-20060102-150405")
+	}
+	message := strings.TrimSpace(asText(payload["message"]))
+	if message == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "message is required"})
+		return
+	}
+
+	result, err := s.chatService.Ask(sessionID, message, user)
+	if err != nil {
+		s.writeChatError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.chatPayload(result))
+}
+
+func (s *Server) writeChatError(w http.ResponseWriter, err error) {
+	var webErr *deepseek.WebError
+	switch {
+	case errors.As(err, &webErr):
+		status := http.StatusBadGateway
+		if webErr.Status == 401 || webErr.Status == 403 {
+			status = http.StatusUnauthorized
+		}
+		writeJSON(w, status, map[string]any{"error": webErr.Error()})
+	case errors.Is(err, chat.ErrForeignOwner):
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
+	case errors.Is(err, chat.ErrEmptySessionID), errors.Is(err, chat.ErrEmptyQuestion):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	}
+}
+
+func (s *Server) chatPayload(result chat.Result) map[string]any {
+	topicMarkdown := ""
+	if raw, err := os.ReadFile(result.TopicMarkdownPath); err == nil {
+		topicMarkdown = string(raw)
+	}
+	return map[string]any{
+		"session_id":     result.SessionID,
+		"session_title":  s.sessionStore.GetTitle(result.SessionID),
+		"answer":         result.Answer,
+		"topic_degraded": result.TopicDegraded,
+		"topic_error":    result.TopicError,
+		"messages":       s.sessionStore.Load(result.SessionID),
+		"topic_document": result.TopicDocument,
+		"topic_markdown": topicMarkdown,
+	}
+}
+
+func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+		return
+	}
+	if !s.responsesAuthorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid_api_key", "message": "缺少或错误的 API key"})
+		return
+	}
+
+	var payload map[string]any
+	if err := decodeJSONBody(r, &payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json body"})
+		return
+	}
+
+	manager := s.sessionManager()
+	if manager == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "DeepSeek credentials are not configured"})
+		return
+	}
+	service := responses.NewService(manager)
+
+	if asBool(payload["stream"]) {
+		s.streamResponses(w, service, payload)
+		return
+	}
+
+	response, err := service.Create(payload)
+	if err != nil {
+		s.writeResponsesError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) streamResponses(w http.ResponseWriter, service *responses.Service, payload map[string]any) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	if _, err := w.Write([]byte(": keep-alive\n\n")); err == nil && flusher != nil {
+		flusher.Flush()
+	}
+
+	events, err := service.Stream(payload)
+	if err != nil {
+		failure := map[string]any{
+			"type": "response.failed",
+			"response": map[string]any{
+				"status": "failed",
+				"error":  map[string]any{"code": "server_error", "message": err.Error()},
+			},
+		}
+		if encoded, renderErr := responses.RenderSSE("response.failed", failure); renderErr == nil {
+			_, _ = w.Write(encoded)
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		return
+	}
+
+	for _, event := range events {
+		encoded, renderErr := responses.RenderSSE(event.Name, event.Data)
+		if renderErr != nil {
+			continue
+		}
+		if _, writeErr := w.Write(encoded); writeErr != nil {
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) writeResponsesError(w http.ResponseWriter, err error) {
+	var webErr *deepseek.WebError
+	switch {
+	case errors.As(err, &webErr):
+		status := http.StatusBadGateway
+		if webErr.Status == 401 || webErr.Status == 403 {
+			status = http.StatusUnauthorized
+		}
+		writeJSON(w, status, map[string]any{"error": webErr.Error()})
+	case errors.Is(err, responses.ErrMissingUserMessage):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+	default:
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	}
+}
+
+func (s *Server) responsesAuthorized(r *http.Request) bool {
+	expected := strings.TrimSpace(os.Getenv("NOTE_AI_API_KEY"))
+	if expected == "" {
+		return true
+	}
+	return extractBearer(r.Header.Get("Authorization")) == expected
+}
+
+func extractBearer(headerValue string) string {
+	raw := strings.TrimSpace(headerValue)
+	if strings.HasPrefix(strings.ToLower(raw), "bearer ") {
+		return strings.TrimSpace(raw[len("bearer "):])
+	}
+	return raw
+}

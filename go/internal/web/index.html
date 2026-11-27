@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Note AI</title>
+    <link rel="stylesheet" href="/assets/app.css" />
+  </head>
+  <body>
+    <div class="auth-shell" id="auth-shell" hidden>
+      <section class="auth-card">
+        <div class="brand auth-brand">
+          <div class="brand-mark">N</div>
+          <div>
+            <h1>Note AI</h1>
+            <p>持续对话，自动沉淀主题文档</p>
+          </div>
+        </div>
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab active" id="auth-tab-login" type="button">登录</button>
+          <button class="auth-tab" id="auth-tab-register" type="button">注册</button>
+        </div>
+        <form class="auth-form" id="auth-form">
+          <label class="auth-label" for="auth-username">用户名</label>
+          <input class="auth-input" id="auth-username" name="username" autocomplete="username" placeholder="3-24 位中文、字母、数字、下划线或短横线" />
+          <label class="auth-label" for="auth-password">密码</label>
+          <div class="auth-input-wrap">
+            <input class="auth-input" id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="至少 6 位" />
+            <button class="auth-toggle" id="auth-password-toggle" type="button" aria-label="显示密码" title="显示密码">显示</button>
+          </div>
+          <div class="auth-confirm" id="auth-confirm-field">
+            <label class="auth-label" for="auth-password-confirm">确认密码</label>
+            <div class="auth-input-wrap">
+              <input class="auth-input" id="auth-password-confirm" name="password_confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" />
+              <button class="auth-toggle" id="auth-password-confirm-toggle" type="button" aria-label="显示密码" title="显示密码">显示</button>
+            </div>
+          </div>
+          <p class="auth-error" id="auth-error"></p>
+          <button class="auth-submit" id="auth-submit" type="submit">登录</button>
+        </form>
+      </section>
+    </div>
+
+    <div class="page-shell" id="app-shell" hidden>
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">N</div>
+          <div>
+            <h1>Note AI</h1>
+            <p>持续对话，自动沉淀主题文档</p>
+          </div>
+        </div>
+        <button class="new-session" id="new-session-btn" type="button">新建主题</button>
+        <div class="session-list" id="session-list"></div>
+        <div class="sidebar-account">
+          <button class="account-button" id="account-btn" type="button">
+            <span class="account-avatar" id="account-avatar">D</span>
+            <span class="account-meta">
+              <span class="account-name" id="account-name">DeepSeek 未绑定</span>
+              <span class="account-sub" id="account-sub">点击绑定账号</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <section class="chat-panel">
+          <header class="panel-header">
+            <h2 id="session-title">新的讨论主题</h2>
+            <div class="header-actions">
+              <button class="pill pill-button" id="header-logout-btn" type="button">退出登录</button>
+            </div>
+          </header>
+
+          <div class="chat-stream" id="chat-stream"></div>
+
+          <form class="composer" id="composer-form">
+            <label class="composer-label" for="message-input">继续追问、拆解、深入一个主题</label>
+            <textarea id="message-input" placeholder="例如：请从用户群体、商业模式和竞争格局三个方向继续分析这个主题" rows="4"></textarea>
+            <div class="composer-actions">
+              <p id="status-text">等待提问</p>
+              <button id="send-button" type="submit" aria-label="发送" title="发送">↑</button>
+            </div>
+          </form>
+        </section>
+
+        <aside class="topic-panel">
+          <header class="panel-header topic-header">
+            <h2>归纳文档</h2>
+          </header>
+          <div class="topic-scroll">
+            <section class="topic-card">
+              <p class="topic-kicker">主题概览</p>
+              <h3 id="topic-title">暂无主题</h3>
+              <p id="topic-overview" class="topic-overview">先发一条消息，右侧会开始累积整个主题的结构化内容。</p>
+            </section>
+
+            <section class="topic-card">
+              <p class="topic-kicker">讨论目录</p>
+              <div id="topic-outline" class="outline-tree"></div>
+            </section>
+
+            <section class="topic-card compact-grid">
+              <article>
+                <p class="topic-kicker">核心观点</p>
+                <ul id="key-points"></ul>
+              </article>
+              <article>
+                <p class="topic-kicker">待深入问题</p>
+                <ul id="open-questions"></ul>
+              </article>
+              <article>
+                <p class="topic-kicker">已讨论内容</p>
+                <ul id="discussed-points"></ul>
+              </article>
+              <article>
+                <p class="topic-kicker">下一步建议</p>
+                <ul id="next-steps"></ul>
+              </article>
+            </section>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <template id="guide-template">
+      <div class="guide-card">
+        <header class="guide-header">
+          <h3>使用手册</h3>
+          <p>三步就能用起来：左下角绑定账号 → 在浏览器里登录 → 等它同步完历史会话，开始使用。</p>
+          <p class="guide-narrow-hint">当前窗口有点窄，右侧的归纳文档被自动收起来了。把窗口拉宽就能看到。</p>
+        </header>
+
+        <ol class="guide-steps">
+          <li>
+            <span class="guide-step-index">1</span>
+            <div>
+              <strong>先在左下角绑定账号</strong>
+              <p>点左下角那个账号卡片，选「重新绑定」。</p>
+            </div>
+          </li>
+          <li>
+            <span class="guide-step-index">2</span>
+            <div>
+              <strong>在弹出的浏览器里登录 DeepSeek</strong>
+              <p>登录后，系统会同步历史会话。</p>
+            </div>
+          </li>
+          <li>
+            <span class="guide-step-index">3</span>
+            <div>
+              <strong>系统同步历史会话后，就可开始使用</strong>
+              <p>以前在网页端聊过的会话会一起出现在左侧菜单，想接着聊哪个就点哪个。</p>
+            </div>
+          </li>
+        </ol>
+
+        <section class="guide-section">
+          <h4>特色功能</h4>
+          <ul class="guide-list">
+            <li>官方有单会话上下文限制，在这不用担心，你可以一直在一个会话里聊。</li>
+            <li>右侧会实时归纳你的聊天内容，如果要新建会话也不担心要重新交代背景。复制过去就可以了</li>
+          </ul>
+        </section>
+
+        <section class="guide-section">
+          <h4>会话怎么管</h4>
+          <ul class="guide-list">
+            <li><span>开新话题</span>：点左边的「新建主题」。老的不会消失，还在列表里躺着。</li>
+            <li><span>接着聊</span>：点一下左边的会话，聊天记录和右侧的归纳文档会一起回来。</li>
+            <li><span>改名、置顶、删掉</span>：鼠标挪到会话右边点「···」。置顶的会一直排在最前面。</li>
+            <li><span>聊得再久也不怕</span>：上下文超长时系统会在后台换个会话接着聊，但你这边完全无感。</li>
+          </ul>
+        </section>
+
+        <section class="guide-section">
+          <h4>顺便说几句</h4>
+          <ul class="guide-list">
+            <li>状态栏会告诉你现在在干嘛：正在生成、文档已更新，或者这一轮没整理成功（这时会留着上一版，不会变空）。</li>
+            <li>还没配模型 Key 的时候，用的是本地演示回答，流程可以先跑一遍感受下。</li>
+            <li>所有数据都存在本地，想备份或者搬到别的电脑都很简单。</li>
+          </ul>
+        </section>
+
+      </div>
+    </template>
+
+    <template id="session-item-template">
+      <div class="session-item">
+        <button class="session-item-main" type="button">
+          <strong class="session-item-title"></strong>
+        </button>
+        <button class="session-item-more" type="button" aria-label="会话操作" title="会话操作">···</button>
+      </div>
+    </template>
+
+    <div class="session-menu" id="session-menu" hidden>
+      <button class="session-menu-item" type="button" data-action="rename">重命名</button>
+      <button class="session-menu-item" type="button" data-action="pin">置顶</button>
+      <button class="session-menu-item danger" type="button" data-action="delete">删除</button>
+    </div>
+
+    <div class="account-menu" id="account-menu" hidden>
+      <div class="account-menu-section" id="account-menu-list"></div>
+      <div class="account-menu-section">
+        <button class="session-menu-item" type="button" data-account-action="rebind">重新绑定</button>
+        <button class="session-menu-item" type="button" data-account-action="clear">退出登录</button>
+      </div>
+    </div>
+
+    <div class="modal-backdrop" id="deepseek-modal" hidden>
+      <section class="modal-card">
+        <header class="modal-header">
+          <h3>DeepSeek 网页端凭证</h3>
+          <button class="modal-close" id="deepseek-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="modal-hint" id="deepseek-status">正在读取凭证状态...</p>
+        <div class="modal-actions">
+          <button class="modal-primary" id="deepseek-browser-login" type="button">打开浏览器登录</button>
+          <button class="modal-secondary" id="deepseek-verify" type="button">验证凭证</button>
+          <button class="modal-secondary" id="deepseek-clear" type="button">清除凭证</button>
+        </div>
+        <div class="modal-actions">
+          <button class="modal-secondary" id="deepseek-sync" type="button">导入历史会话</button>
+        </div>
+        <p class="modal-hint" id="deepseek-sync-status" hidden></p>
+        <div class="modal-divider">或手动粘贴</div>
+        <label class="auth-label" for="deepseek-cookie">Cookie</label>
+        <textarea class="modal-textarea" id="deepseek-cookie" rows="2" placeholder="ds_session_id=..."></textarea>
+        <label class="auth-label" for="deepseek-bearer">Bearer Token</label>
+        <textarea class="modal-textarea" id="deepseek-bearer" rows="2" placeholder="localStorage 中 userToken 的 value"></textarea>
+        <p class="auth-error" id="deepseek-error"></p>
+        <button class="modal-primary" id="deepseek-save" type="button">保存凭证</button>
+      </section>
+    </div>
+
+    <template id="message-template">
+      <article class="message">
+        <div class="message-role"></div>
+        <div class="message-bubble"></div>
+        <div class="message-actions">
+          <button class="message-copy" type="button" aria-label="复制内容" title="复制内容">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
+              <rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"></rect>
+              <path d="M15 6.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v6.5A2.5 2.5 0 0 0 6 15h.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path>
+            </svg>
+          </button>
+        </div>
+      </article>
+    </template>
+
+    <script src="/assets/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+.DS_Store
+Thumbs.db
+
+# editor
+.idea/
+.vscode/
+
+# local-only reference material (not published)
+docs/
+python/
+scripts/
+
+# python reference implementation
+.venv/
+__pycache__/
+*.pyc
+
+# secrets
+.env
+
+# local runtime data
+go/data/sessions/*.json
+go/data/topics/*.json
+go/data/topics/*.md
+go/data/auth/
+go/data/deepseek/
+python/data/
+
+# build output
+dist/
+go/dist/
+go/pow-solver/dist/

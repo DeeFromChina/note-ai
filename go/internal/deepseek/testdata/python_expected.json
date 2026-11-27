@@ -1,0 +1,149 @@
+{
+  "history": {
+    "agent_replay": [
+      {
+        "role": "user",
+        "content": "帮我看看这个 Go 项目",
+        "created_at": "2023-11-14T22:15:00+00:00"
+      },
+      {
+        "role": "assistant",
+        "content": "好的，我先看目录结构。",
+        "created_at": "2023-11-14T22:15:00+00:00"
+      },
+      {
+        "role": "user",
+        "content": "继续",
+        "created_at": "2023-11-14T22:15:00+00:00"
+      },
+      {
+        "role": "assistant",
+        "content": "结构已经看完了。\n结构已经看完了。",
+        "created_at": "2023-11-14T22:16:40+00:00"
+      }
+    ],
+    "harness_noise": [
+      {
+        "role": "user",
+        "content": "解释一下索引",
+        "created_at": "2023-11-14T22:18:20+00:00"
+      },
+      {
+        "role": "assistant",
+        "content": "索引是加速查询的数据结构。",
+        "created_at": "2023-11-14T22:18:20+00:00"
+      }
+    ],
+    "tool_echo_only": [],
+    "multi_user_back_to_back": [
+      {
+        "role": "user",
+        "content": "第一问",
+        "created_at": "2023-11-14T22:25:00+00:00"
+      },
+      {
+        "role": "user",
+        "content": "第二问",
+        "created_at": "2023-11-14T22:25:00+00:00"
+      },
+      {
+        "role": "assistant",
+        "content": "合并答案一\n\n合并答案二\n\n补充答案",
+        "created_at": "2023-11-14T22:26:40+00:00"
+      }
+    ],
+    "missing_timestamp": [
+      {
+        "role": "user",
+        "content": "没有时间戳的问题",
+        "created_at": "__NOW__"
+      },
+      {
+        "role": "assistant",
+        "content": "有时间戳的答案",
+        "created_at": "2023-11-14T22:30:00+00:00"
+      }
+    ],
+    "leading_assistant": [
+      {
+        "role": "user",
+        "content": "之后才有问题",
+        "created_at": "2023-11-14T22:33:20+00:00"
+      }
+    ]
+  },
+  "transcript": {
+    "plain": [
+      {
+        "role": "user",
+        "body": "问题一"
+      },
+      {
+        "role": "assistant",
+        "body": "答案一"
+      },
+      {
+        "role": "user",
+        "body": "问题二"
+      },
+      {
+        "role": "assistant",
+        "body": "答案二"
+      }
+    ],
+    "with_developer": [
+      {
+        "role": "user",
+        "body": "问题"
+      },
+      {
+        "role": "assistant",
+        "body": "真正的答案"
+      }
+    ],
+    "unclosed_tool_call": [
+      {
+        "role": "user",
+        "body": "问题"
+      },
+      {
+        "role": "assistant",
+        "body": "答案"
+      }
+    ],
+    "aborted": [
+      {
+        "role": "user",
+        "body": "问题"
+      },
+      {
+        "role": "assistant",
+        "body": "答案"
+      }
+    ],
+    "dsml": [
+      {
+        "role": "user",
+        "body": "问题"
+      },
+      {
+        "role": "assistant",
+        "body": "答案噪声"
+      }
+    ]
+  },
+  "question": {
+    "transcript": "第二问",
+    "tool_result": "",
+    "tool_instruction": "",
+    "harness_prompt": "",
+    "with_sections": "真正的问题",
+    "with_env": "真正的问题",
+    "plain": "就是一句普通的问题"
+  },
+  "seed": {
+    "empty_recap_no_history": "问题",
+    "recap_and_history": "我们此前在另一个会话里持续讨论同一个主题。网页端会话已被强制切分，下面是此前讨论的要点与最近几轮对话，请在此基础上继续回答，不要把它当成新话题。\n\n【主题文档摘要】\n主题摘要内容\n\n【最近对话】\n用户：用户提问一\n\n助手：助手回答一\n\n【当前问题】\n当前问题",
+    "blank_messages": "我们此前在另一个会话里持续讨论同一个主题。网页端会话已被强制切分，下面是此前讨论的要点与最近几轮对话，请在此基础上继续回答，不要把它当成新话题。\n\n【主题文档摘要】\n摘要\n\n【最近对话】\n用户：有效提问\n\n【当前问题】\n问题"
+  }
+}
