@@ -60,10 +60,16 @@ done
 
 command -v git >/dev/null 2>&1 || die "未找到 git"
 
-GIT_NET_OPTS=()
+GIT_NET_OPTS_STR=""
 GITHUB_CANDIDATE_IPS=(140.82.112.3 140.82.113.3 140.82.114.3 140.82.121.3 140.82.112.4)
 
-git_net() { git "${GIT_NET_OPTS[@]}" "$@"; }
+git_net() {
+  if [ -n "$GIT_NET_OPTS_STR" ]; then
+    git -c "$GIT_NET_OPTS_STR" "$@"
+  else
+    git "$@"
+  fi
+}
 
 probe_resolve_ip() {
   local ip
@@ -85,7 +91,7 @@ ensure_remote_reachable() {
   log "直连失败，检测是否为 DNS 污染"
   if ip="$(probe_resolve_ip)"; then
     log "改用直连 IP ${ip}（绕过 DNS 污染）"
-    GIT_NET_OPTS=(-c "http.curloptResolve=github.com:443:${ip}")
+    GIT_NET_OPTS_STR="http.curloptResolve=github.com:443:${ip}"
     if git_net ls-remote --tags "$REMOTE" >/dev/null 2>&1; then
       return 0
     fi
