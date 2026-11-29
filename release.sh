@@ -60,6 +60,39 @@ done
 
 command -v git >/dev/null 2>&1 || die "未找到 git"
 
+GIT_NET_OPTS=()
+GITHUB_CANDIDATE_IPS=(140.82.112.3 140.82.113.3 140.82.114.3 140.82.121.3 140.82.112.4)
+
+git_net() { git "${GIT_NET_OPTS[@]}" "$@"; }
+
+probe_resolve_ip() {
+  local ip
+  for ip in "${GITHUB_CANDIDATE_IPS[@]}"; do
+    if curl -s -o /dev/null --max-time 6 --resolve "github.com:443:${ip}" https://github.com; then
+      printf '%s' "$ip"
+      return 0
+    fi
+  done
+  return 1
+}
+
+ensure_remote_reachable() {
+  local ip
+  if git_net -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 \
+      ls-remote --tags "$REMOTE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log "直连失败，检测是否为 DNS 污染"
+  if ip="$(probe_resolve_ip)"; then
+    log "改用直连 IP ${ip}（绕过 DNS 污染）"
+    GIT_NET_OPTS=(-c "http.curloptResolve=github.com:443:${ip}")
+    if git_net ls-remote --tags "$REMOTE" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
 latest_tag() {
   git tag --list 'v*' --sort=-v:refname | head -n 1
 }
@@ -129,19 +162,17 @@ if git rev-parse -q --verify "refs/tags/${new_tag}" >/dev/null 2>&1; then
   die "本地已存在 tag ${new_tag}"
 fi
 
-log "检查远端 tag 是否已存在"
+log "检查远端连通性"
 remote_tags=""
-if ! remote_tags="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 \
-      ls-remote --tags "$REMOTE" 2>&1)"; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    log "警告: 无法连接远端，跳过远端 tag 校验（演练模式继续）"
-  else
-    die "无法连接远端 ${REMOTE}（github.com 不可达）。请检查网络或代理后再发布"
-  fi
-else
+if ensure_remote_reachable; then
+  remote_tags="$(git_net ls-remote --tags "$REMOTE" 2>/dev/null || true)"
   if printf '%s\n' "$remote_tags" | grep -q "refs/tags/${new_tag}$"; then
     die "远端已存在 tag ${new_tag}，请换一个版本号"
   fi
+elif [ "$DRY_RUN" -eq 1 ]; then
+  log "警告: 无法连接远端，跳过远端 tag 校验（演练模式继续）"
+else
+  die "无法连接远端 ${REMOTE}。请检查网络或代理后再发布"
 fi
 
 log "即将发布 v${VERSION}（当前 ${current_tag:-无}）"
@@ -180,9 +211,9 @@ git tag -a "$new_tag" -m "Note AI v${VERSION}"
 log "已创建 tag ${new_tag}"
 
 log "推送分支 ${RELEASE_BRANCH}"
-git push "$REMOTE" "$RELEASE_BRANCH"
+git_net push "$REMOTE" "$RELEASE_BRANCH"
 log "推送 tag ${new_tag}"
-git push "$REMOTE" "$new_tag"
+git_net push "$REMOTE" "$new_tag"
 
 log "发布已触发，GitHub Actions 正在构建安装包"
 log "进度: https://github.com/${REPO_SLUG}/actions"

@@ -74,3 +74,5 @@ git status --short && git rev-parse --abbrev-ref HEAD
 - 不要在脏工作区强行发版，`release.sh` 会直接报错退出
 - tag 一旦推送无法轻易撤销；打错版本号时需先在 GitHub 删除 Release 与 tag，再重新发布
 - 发版只推送 tag，不修改 workflow 的构建逻辑；若需改打包内容，改 `go/build.sh`
+- 若 `github.com` 的 DNS 被污染（解析到非 140.82.x.x 地址导致连接超时），脚本会自动探测真实 IP
+  并用 `http.curloptResolve` 绕过，日志里会打印「改用直连 IP …（绕过 DNS 污染）」
