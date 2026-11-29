@@ -128,8 +128,20 @@ new_tag="v${VERSION}"
 if git rev-parse -q --verify "refs/tags/${new_tag}" >/dev/null 2>&1; then
   die "本地已存在 tag ${new_tag}"
 fi
-if [ -n "$(git ls-remote --tags "$REMOTE" "refs/tags/${new_tag}")" ]; then
-  die "远端已存在 tag ${new_tag}，请换一个版本号"
+
+log "检查远端 tag 是否已存在"
+remote_tags=""
+if ! remote_tags="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 \
+      ls-remote --tags "$REMOTE" 2>&1)"; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "警告: 无法连接远端，跳过远端 tag 校验（演练模式继续）"
+  else
+    die "无法连接远端 ${REMOTE}（github.com 不可达）。请检查网络或代理后再发布"
+  fi
+else
+  if printf '%s\n' "$remote_tags" | grep -q "refs/tags/${new_tag}$"; then
+    die "远端已存在 tag ${new_tag}，请换一个版本号"
+  fi
 fi
 
 log "即将发布 v${VERSION}（当前 ${current_tag:-无}）"
