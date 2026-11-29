@@ -11,6 +11,7 @@ import (
 	"noteai/internal/config"
 	"noteai/internal/deepseek"
 	"noteai/internal/store"
+	"noteai/internal/update"
 )
 
 const LocalOwner = "local"
@@ -32,6 +33,12 @@ type Server struct {
 	credentialStore *deepseek.CredentialStore
 	linkStore       *deepseek.LinkStore
 	chatService     *chat.Service
+	updateChecker   *update.Checker
+	updateOnce      sync.Once
+	updateStatus    update.Status
+	notifyStore     *store.NotifyStore
+	notifyMu        sync.Mutex
+	bootID          string
 	jobs            *jobManager
 	deepseekMu      sync.Mutex
 	deepseekCache   *deepseek.Client
@@ -52,6 +59,10 @@ func NewServer(settings config.Settings) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	notifyStore, err := store.NewNotifyStore(settings.DataDir)
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		settings:        settings,
@@ -60,6 +71,9 @@ func NewServer(settings config.Settings) (*Server, error) {
 		authStore:       authStore,
 		credentialStore: deepseek.NewCredentialStore(settings.DataDir),
 		linkStore:       deepseek.NewLinkStore(settings.DataDir),
+		updateChecker:   update.NewChecker(),
+		notifyStore:     notifyStore,
+		bootID:          newBootID(),
 		jobs:            newJobManager(),
 	}
 	s.chatService = chat.NewService(settings, nil, s.sessionManager, sessions, topics)
@@ -96,6 +110,7 @@ var apiPublicPaths = map[string]bool{
 	"/api/auth/register": true,
 	"/api/auth/login":    true,
 	"/api/auth/logout":   true,
+	"/api/version":       true,
 }
 
 func (s *Server) requireLogin(next http.Handler) http.Handler {
@@ -149,6 +164,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/auth/register", s.handleRegister)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/auth/logout", s.handleLogout)
+	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/sessions", s.handleSessions)
 	mux.HandleFunc("/api/deepseek/credentials", s.handleDeepseekCredentials)
 	mux.HandleFunc("/api/deepseek/accounts", s.handleDeepseekAccounts)

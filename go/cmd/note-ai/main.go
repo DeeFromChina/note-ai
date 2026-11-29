@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"noteai/internal/config"
+	"noteai/internal/version"
 	"noteai/internal/web"
 )
 
@@ -65,7 +66,7 @@ func main() {
 	httpServer := &http.Server{Handler: server.Handler()}
 
 	go func() {
-		message := fmt.Sprintf("note-ai listening on %s (data: %s)", url, settings.DataDir)
+		message := fmt.Sprintf("note-ai v%s listening on %s (data: %s)", version.Current(), url, settings.DataDir)
 		fmt.Println(message)
 		if bundled {
 			log.Println(message)

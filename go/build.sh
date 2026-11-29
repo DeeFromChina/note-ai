@@ -8,6 +8,9 @@ mkdir -p "$OUT_DIR"
 
 VERSION="${VERSION:-dev}"
 LDFLAGS="-s -w"
+if [ -n "$VERSION" ]; then
+  LDFLAGS="${LDFLAGS} -X noteai/internal/version.Version=${VERSION}"
+fi
 
 APP_NAME="Note AI"
 BUNDLE_ID="com.noteai.app"

@@ -25,6 +25,7 @@ const elements = {
   authTabLogin: document.getElementById("auth-tab-login"),
   authTabRegister: document.getElementById("auth-tab-register"),
   headerLogoutButton: document.getElementById("header-logout-btn"),
+  updatePill: document.getElementById("update-pill"),
   sessionList: document.getElementById("session-list"),
   sessionTitle: document.getElementById("session-title"),
   chatStream: document.getElementById("chat-stream"),
@@ -95,6 +96,22 @@ function enterApp(user) {
   refreshSessions();
   refreshAccountMenu();
   autoSyncDeepseekHistory();
+  checkForUpdates();
+}
+
+async function checkForUpdates() {
+  try {
+    const response = await fetch("/api/version");
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (!payload.should_notify || !payload.has_update || !payload.latest) return;
+    const pill = elements.updatePill;
+    pill.textContent = `发现新版本 v${payload.latest}`;
+    pill.href = payload.url || "https://github.com/DeeFromChina/note-ai/releases/latest";
+    pill.hidden = false;
+  } catch (error) {
+    // update check is best-effort and must never block the app
+  }
 }
 
 function showAuth() {
@@ -102,6 +119,7 @@ function showAuth() {
   state.sessions = [];
   state.currentSessionId = null;
   state.autoSyncStarted = false;
+  elements.updatePill.hidden = true;
   elements.appShell.hidden = true;
   elements.authShell.hidden = false;
   elements.authPassword.value = "";

@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_SLUG="${REPO_SLUG:-DeeFromChina/note-ai}"
+RELEASE_BRANCH="${RELEASE_BRANCH:-main}"
+REMOTE="${REMOTE:-origin}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+VERSION=""
+BUMP="patch"
+DRY_RUN=0
+SKIP_TESTS=0
+ASSUME_YES=0
+
+usage() {
+  cat <<'EOF'
+用法: ./release.sh [版本号] [选项]
+
+发布 Note AI 新版本到 GitHub。脚本会运行测试、同步 README 版本号、
+创建并推送 tag，由 GitHub Actions 构建安装包并发布 Release。
+
+参数:
+  版本号             可选，形如 0.2.0（不带 v 前缀）。省略时按 --bump 规则自增。
+
+选项:
+  --bump <类型>      省略版本号时的自增规则: patch | minor | major（默认 patch）
+  --skip-tests       跳过 go test
+  --dry-run          只打印将要执行的步骤，不提交、不打 tag、不推送
+  -y, --yes          跳过交互确认
+  -h, --help         显示帮助
+
+示例:
+  ./release.sh                 # 在当前最新 tag 基础上自增 patch 版本
+  ./release.sh --bump minor    # 自增 minor 版本
+  ./release.sh 0.2.0           # 发布指定版本
+  ./release.sh 0.2.0 --dry-run # 演练，不产生任何远端变更
+EOF
+}
+
+log() { printf '[release] %s\n' "$*"; }
+die() { printf '[release] 错误: %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --bump)
+      [ $# -ge 2 ] || die "--bump 需要一个值: patch | minor | major"
+      BUMP="$2"; shift 2 ;;
+    --skip-tests) SKIP_TESTS=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -y|--yes) ASSUME_YES=1; shift ;;
+    -*) die "未知选项: $1" ;;
+    *)
+      [ -z "$VERSION" ] || die "只能指定一个版本号"
+      VERSION="$1"; shift ;;
+  esac
+done
+
+command -v git >/dev/null 2>&1 || die "未找到 git"
+
+latest_tag() {
+  git tag --list 'v*' --sort=-v:refname | head -n 1
+}
+
+bump_version() {
+  local base="$1" kind="$2"
+  local major minor patch
+  IFS='.' read -r major minor patch <<<"$base"
+  case "$kind" in
+    patch) patch=$((patch + 1)) ;;
+    minor) minor=$((minor + 1)); patch=0 ;;
+    major) major=$((major + 1)); minor=0; patch=0 ;;
+    *) die "--bump 只支持 patch | minor | major，收到: $kind" ;;
+  esac
+  printf '%s.%s.%s' "$major" "$minor" "$patch"
+}
+
+validate_version() {
+  local value="$1"
+  [[ "$value" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号格式应为 0.2.0 这样的三段数字，收到: $value"
+}
+
+update_readme() {
+  local file="README.md" version="$1"
+  if [ ! -f "$file" ]; then
+    log "警告: 未找到 README.md，跳过版本号同步"
+    return 0
+  fi
+  if ! grep -qE '当前版本 v[0-9]+\.[0-9]+\.[0-9]+' "$file"; then
+    log "警告: README.md 中未找到「当前版本 vX.Y.Z」，跳过同步"
+    return 0
+  fi
+  local tmp
+  tmp="$(mktemp)"
+  sed -E "s/(当前版本 v)[0-9]+\.[0-9]+\.[0-9]+/\1${version}/" "$file" >"$tmp"
+  mv "$tmp" "$file"
+  log "已更新 README.md 版本号为 v${version}"
+}
+
+log "仓库: ${REPO_SLUG}  分支: ${RELEASE_BRANCH}  远端: ${REMOTE}"
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+[ "$branch" = "$RELEASE_BRANCH" ] || die "当前分支是 ${branch}，发布需要切到 ${RELEASE_BRANCH}"
+
+if [ -n "$(git status --porcelain)" ]; then
+  git status --short
+  die "工作区有未提交改动，请先提交或暂存后再发布"
+fi
+
+current_tag="$(latest_tag)"
+if [ -n "$current_tag" ]; then
+  current_version="${current_tag#v}"
+  log "当前最新版本: ${current_tag}"
+else
+  current_version="0.0.0"
+  log "未发现已有 tag，从 0.0.0 起算"
+fi
+
+if [ -z "$VERSION" ]; then
+  VERSION="$(bump_version "$current_version" "$BUMP")"
+  log "按 ${BUMP} 规则自增得到版本号: ${VERSION}"
+fi
+validate_version "$VERSION"
+
+new_tag="v${VERSION}"
+if git rev-parse -q --verify "refs/tags/${new_tag}" >/dev/null 2>&1; then
+  die "本地已存在 tag ${new_tag}"
+fi
+if [ -n "$(git ls-remote --tags "$REMOTE" "refs/tags/${new_tag}")" ]; then
+  die "远端已存在 tag ${new_tag}，请换一个版本号"
+fi
+
+log "即将发布 v${VERSION}（当前 ${current_tag:-无}）"
+
+if [ "$SKIP_TESTS" -eq 0 ]; then
+  log "运行 go test ./..."
+  ( cd go && go test ./... )
+else
+  log "已跳过测试"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  log "演练模式: 不提交、不打 tag、不推送"
+  log "将会执行: 更新 README -> git commit -> git tag -a ${new_tag} -> git push ${REMOTE} ${RELEASE_BRANCH} -> git push ${REMOTE} ${new_tag}"
+  exit 0
+fi
+
+if [ "$ASSUME_YES" -eq 0 ]; then
+  printf '[release] 确认发布 v%s 到 %s? [y/N] ' "$VERSION" "$REPO_SLUG"
+  read -r reply
+  case "$reply" in
+    y|Y|yes|YES) ;;
+    *) die "已取消发布" ;;
+  esac
+fi
+
+update_readme "$VERSION"
+git add README.md
+if ! git diff --cached --quiet; then
+  git commit -m "chore(release): v${VERSION}"
+else
+  log "README.md 无变化，跳过提交"
+fi
+
+git tag -a "$new_tag" -m "Note AI v${VERSION}"
+log "已创建 tag ${new_tag}"
+
+log "推送分支 ${RELEASE_BRANCH}"
+git push "$REMOTE" "$RELEASE_BRANCH"
+log "推送 tag ${new_tag}"
+git push "$REMOTE" "$new_tag"
+
+log "发布已触发，GitHub Actions 正在构建安装包"
+log "进度: https://github.com/${REPO_SLUG}/actions"
+log "版本页: https://github.com/${REPO_SLUG}/releases/tag/${new_tag}"

@@ -591,6 +591,18 @@ body {
   border-color: #d7dae0;
 }
 
+.pill-update {
+  color: #ffffff;
+  background: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+  transition: background 160ms ease;
+}
+
+.pill-update:hover {
+  background: var(--accent-strong);
+}
+
 .chat-stream,
 .topic-scroll {
   flex: 1;
