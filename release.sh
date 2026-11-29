@@ -99,10 +99,6 @@ ensure_remote_reachable() {
   return 1
 }
 
-latest_tag() {
-  git tag --list 'v*' --sort=-v:refname | head -n 1
-}
-
 bump_version() {
   local base="$1" kind="$2"
   local major minor patch
@@ -114,6 +110,44 @@ bump_version() {
     *) die "--bump 只支持 patch | minor | major，收到: $kind" ;;
   esac
   printf '%s.%s.%s' "$major" "$minor" "$patch"
+}
+
+version_gt() {
+  local l1 l2 l3 r1 r2 r3
+  IFS='.' read -r l1 l2 l3 <<<"$1"
+  IFS='.' read -r r1 r2 r3 <<<"$2"
+  if [ "$l1" -ne "$r1" ]; then
+    if [ "$l1" -gt "$r1" ]; then return 0; else return 1; fi
+  fi
+  if [ "$l2" -ne "$r2" ]; then
+    if [ "$l2" -gt "$r2" ]; then return 0; else return 1; fi
+  fi
+  if [ "$l3" -gt "$r3" ]; then return 0; fi
+  return 1
+}
+
+pick_latest_version() {
+  local local_tags="$1" remote_tags="$2" best="" candidate
+  for candidate in $(printf '%s\n' "$local_tags" "$remote_tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'); do
+    candidate="${candidate#v}"
+    if [ -z "$best" ] || version_gt "$candidate" "$best"; then
+      best="$candidate"
+    fi
+  done
+  printf '%s' "$best"
+}
+
+file_mode() {
+  local file="$1" mode=""
+  if mode="$(stat -f '%Lp' "$file" 2>/dev/null)" && [ -n "$mode" ]; then
+    printf '%s' "$mode"
+    return 0
+  fi
+  if mode="$(stat -c '%a' "$file" 2>/dev/null)" && [ -n "$mode" ]; then
+    printf '%s' "$mode"
+    return 0
+  fi
+  return 1
 }
 
 validate_version() {
@@ -131,9 +165,13 @@ update_readme() {
     log "警告: README.md 中未找到「当前版本 vX.Y.Z」，跳过同步"
     return 0
   fi
-  local tmp
+  local tmp original_mode
+  original_mode="$(file_mode "$file" || true)"
   tmp="$(mktemp)"
   sed -E "s/(当前版本 v)[0-9]+\.[0-9]+\.[0-9]+/\1${version}/" "$file" >"$tmp"
+  if [ -n "$original_mode" ]; then
+    chmod "$original_mode" "$tmp" 2>/dev/null || true
+  fi
   mv "$tmp" "$file"
   log "已更新 README.md 版本号为 v${version}"
 }
@@ -148,10 +186,22 @@ if [ -n "$(git status --porcelain)" ]; then
   die "工作区有未提交改动，请先提交或暂存后再发布"
 fi
 
-current_tag="$(latest_tag)"
-if [ -n "$current_tag" ]; then
-  current_version="${current_tag#v}"
-  log "当前最新版本: ${current_tag}"
+log "检查远端连通性"
+remote_tags=""
+remote_names=""
+if ensure_remote_reachable; then
+  remote_tags="$(git_net ls-remote --tags "$REMOTE" 2>/dev/null || true)"
+  remote_names="$(printf '%s\n' "$remote_tags" | sed -n 's|.*refs/tags/||p' | grep -v '\^{}' || true)"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  log "警告: 无法连接远端，跳过远端 tag 校验（演练模式继续）"
+else
+  die "无法连接远端 ${REMOTE}。请检查网络或代理后再发布"
+fi
+
+local_tags="$(git tag --list 'v*')"
+current_version="$(pick_latest_version "$local_tags" "$remote_names")"
+if [ -n "$current_version" ]; then
+  log "当前最新版本: v${current_version}（取本地与远端较大者）"
 else
   current_version="0.0.0"
   log "未发现已有 tag，从 0.0.0 起算"
@@ -164,24 +214,30 @@ fi
 validate_version "$VERSION"
 
 new_tag="v${VERSION}"
+
+if printf '%s\n' "$remote_names" | grep -qx "${new_tag}"; then
+  log "远端已存在 tag ${new_tag}，该版本已发布，无需重复发布"
+  exit 0
+fi
+
+recover_mode=0
 if git rev-parse -q --verify "refs/tags/${new_tag}" >/dev/null 2>&1; then
-  die "本地已存在 tag ${new_tag}"
-fi
-
-log "检查远端连通性"
-remote_tags=""
-if ensure_remote_reachable; then
-  remote_tags="$(git_net ls-remote --tags "$REMOTE" 2>/dev/null || true)"
-  if printf '%s\n' "$remote_tags" | grep -q "refs/tags/${new_tag}$"; then
-    die "远端已存在 tag ${new_tag}，请换一个版本号"
+  tag_commit="$(git rev-list -n 1 "refs/tags/${new_tag}")"
+  head_commit="$(git rev-parse HEAD)"
+  if [ "$tag_commit" = "$head_commit" ]; then
+    recover_mode=1
+    log "本地 tag ${new_tag} 已指向当前提交，进入续推模式（跳过提交与打 tag）"
+  else
+    die "本地已存在 tag ${new_tag} 且指向其他提交，请先删除该 tag 后重试"
   fi
-elif [ "$DRY_RUN" -eq 1 ]; then
-  log "警告: 无法连接远端，跳过远端 tag 校验（演练模式继续）"
-else
-  die "无法连接远端 ${REMOTE}。请检查网络或代理后再发布"
 fi
 
-log "即将发布 v${VERSION}（当前 ${current_tag:-无}）"
+if [ "$recover_mode" -eq 0 ] && [ -n "$current_version" ] && [ "$current_version" != "0.0.0" ] \
+   && ! version_gt "$VERSION" "$current_version"; then
+  die "新版本 ${VERSION} 不大于当前最新版本 ${current_version}，请指定更高的版本号"
+fi
+
+log "即将发布 v${VERSION}（当前 v${current_version}）"
 
 if [ "$SKIP_TESTS" -eq 0 ]; then
   log "运行 go test ./..."
@@ -205,21 +261,27 @@ if [ "$ASSUME_YES" -eq 0 ]; then
   esac
 fi
 
-update_readme "$VERSION"
-git add README.md
-if ! git diff --cached --quiet; then
-  git commit -m "chore(release): v${VERSION}"
-else
-  log "README.md 无变化，跳过提交"
-fi
+if [ "$recover_mode" -eq 0 ]; then
+  update_readme "$VERSION"
+  git add README.md
+  if ! git diff --cached --quiet; then
+    git commit -m "chore(release): v${VERSION}"
+  else
+    log "README.md 无变化，跳过提交"
+  fi
 
-git tag -a "$new_tag" -m "Note AI v${VERSION}"
-log "已创建 tag ${new_tag}"
+  git tag -a "$new_tag" -m "Note AI v${VERSION}"
+  log "已创建 tag ${new_tag}"
+else
+  log "续推模式: 复用已有 tag ${new_tag}"
+fi
 
 log "推送分支 ${RELEASE_BRANCH}"
 git_net push "$REMOTE" "$RELEASE_BRANCH"
 log "推送 tag ${new_tag}"
-git_net push "$REMOTE" "$new_tag"
+if ! git_net push "$REMOTE" "$new_tag"; then
+  die "tag 推送失败。网络恢复后重新执行 ./release.sh ${VERSION} 即可续推，无需重新打 tag"
+fi
 
 log "发布已触发，GitHub Actions 正在构建安装包"
 log "进度: https://github.com/${REPO_SLUG}/actions"
