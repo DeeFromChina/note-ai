@@ -17,15 +17,17 @@ __pycache__/
 
 # secrets
 .env
+.env.local
+.env.*.local
+*.pem
+*.key
 
-# local runtime data
-go/data/sessions/*.json
-go/data/topics/*.json
-go/data/topics/*.md
-go/data/auth/
-go/data/deepseek/
-go/data/update/
-go/data/note-ai.log
+# local runtime data (contains real conversations, never commit)
+# schema 1 与 schema 2 的结构都整体忽略：
+#   schema 1: sessions/*.json
+#   schema 2: sessions/<id>/meta.json、sessions/<id>/segments/*.jsonl、sessions/_legacy/
+go/data/
+data/
 python/data/
 
 # build output
