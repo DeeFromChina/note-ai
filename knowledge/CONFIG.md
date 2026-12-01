@@ -1,0 +1,89 @@
+# 配置项（CONFIG）
+
+<!-- kb-sources: go/build.sh, go/cmd/note-ai/main.go, go/internal/config/config.go, go/internal/dataformat/format.go -->
+
+## 环境变量
+
+加载顺序：`.env` 文件 → 系统环境变量（**已存在的环境变量优先，不被 .env 覆盖**）。
+实现：`go/internal/config/config.go` 的 `LoadDotEnv` 与 `FromEnv`。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| LLM_API_KEY | 空 | OpenAI 兼容服务的密钥 |
+| LLM_BASE_URL | https://api.openai.com/v1 | 兼容服务地址 |
+| LLM_MODEL | gpt-4o-mini | 模型名 |
+| LLM_TIMEOUT_SECONDS | 60 | 请求超时秒数 |
+| NOTE_AI_DATA_DIR | 见下方数据目录 | 数据目录，支持相对路径（相对项目根） |
+| NOTE_AI_SINGLE_USER | false | 单用户模式，跳过注册限制 |
+
+布尔值解析支持：`1/true/yes/on` 与 `0/false/no/off`。
+
+## 数据目录选择
+
+| 平台 | 默认路径 |
+|---|---|
+| macOS | `~/Library/Application Support/note-ai/data` |
+| Windows | `%LOCALAPPDATA%/note-ai/data` |
+| Linux | `$XDG_DATA_HOME/note-ai/data` 或 `~/.local/share/note-ai/data` |
+
+实现：`go/cmd/note-ai/main.go` 的 `defaultDataDir`。
+
+`.env` 查找路径（打包后）：
+- 可执行文件同目录的 `.env`
+- macOS `.app` 下 `Contents/Resources/.env`
+实现：`bundleEnvPaths`。
+
+## 端口
+
+- 默认监听 8000，被占用时在 `[8000, 8020]` 内顺延（`portScanAttempts = 20`）。
+- 该区间全部被占用则回退到系统分配的随机空闲端口。
+- 实际端口以启动日志与终端输出为准。
+实现：`go/cmd/note-ai/main.go` 的 `listen`。
+
+## 数据格式标记
+
+文件：数据目录下的 `.data-version.json`。
+
+| 字段 | 说明 |
+|---|---|
+| schema | 当前格式版本（当前为 2） |
+| written_by | 写入方标识，如 `note-ai x.y.z` |
+| migrated_at | 迁移时间（迁移后写入） |
+| migrated_by | 迁移工具标识 |
+
+关键常量：`CurrentSchema = 2`、`LegacySchema = 1`。
+实现：`go/internal/dataformat/format.go`。
+
+**schema 1 数据不会被程序自动升级**：检测到旧格式会拒绝启动并提示先跑迁移工具。这是有意设计，见 FLOWS.md。
+
+## 数据目录布局
+
+```
+data/
+├── .data-version.json        格式版本标记
+├── .note-ai.lock             单实例锁
+├── note-ai.log               运行日志
+├── auth/                     账号凭据
+├── deepseek/                 账号、会话链接
+├── update/                   版本检查缓存
+├── sessions/
+│   ├── <owner>/              按所有者隔离
+│   │   └── <session-id>/
+│   │       ├── meta.json
+│   │       └── segments/     消息分片
+│   └── _legacy/              迁移归档
+└── topics/
+    ├── <owner>/
+    │   └── <session-id>.json / .md
+    └── _legacy/              迁移归档
+```
+
+## 构建相关
+
+| 项 | 说明 |
+|---|---|
+| 版本注入 | `-ldflags "-X .../version.Version=<版本>"` |
+| macOS 图标 | `assets/NoteAI.icns` → `Contents/Resources` + `CFBundleIconFile` |
+| Windows 图标 | `assets/NoteAI.ico` → `rsrc_windows_{amd64,arm64}.syso` |
+
+实现：`go/build.sh`。

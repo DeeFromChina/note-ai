@@ -111,7 +111,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 		relatedLinks := i.linkStore.LinksForChat(chatSessionID)
 		usableLinks := make([]SessionLink, 0, len(relatedLinks))
 		for _, link := range relatedLinks {
-			if len(i.sessionStore.Load(link.LocalSessionID)) > 0 {
+			if i.sessionStore.MessageCount(link.LocalSessionID) > 0 {
 				usableLinks = append(usableLinks, link)
 			} else {
 				_ = i.linkStore.Delete(link.LocalSessionID)
@@ -130,7 +130,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 				SessionID:     localID,
 				ChatSessionID: chatSessionID,
 				Title:         title,
-				MessageCount:  len(i.sessionStore.Load(localID)),
+				MessageCount:  i.sessionStore.MessageCount(localID),
 				Status:        "skipped",
 			})
 			continue
@@ -144,7 +144,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 						SessionID:     survivorID,
 						ChatSessionID: chatSessionID,
 						Title:         i.titleOr(survivorID, title),
-						MessageCount:  len(i.sessionStore.Load(survivorID)),
+						MessageCount:  i.sessionStore.MessageCount(survivorID),
 						Status:        "merged",
 					})
 					continue
@@ -156,7 +156,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 					SessionID:     only.LocalSessionID,
 					ChatSessionID: chatSessionID,
 					Title:         i.titleOr(only.LocalSessionID, title),
-					MessageCount:  len(i.sessionStore.Load(only.LocalSessionID)),
+					MessageCount:  i.sessionStore.MessageCount(only.LocalSessionID),
 					Status:        "skipped",
 				})
 				continue
@@ -168,7 +168,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 				SessionID:     localID,
 				ChatSessionID: chatSessionID,
 				Title:         title,
-				MessageCount:  len(i.sessionStore.Load(localID)),
+				MessageCount:  i.sessionStore.MessageCount(localID),
 				Status:        "skipped",
 			})
 			continue
@@ -201,7 +201,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 			SessionID:     localID,
 			ChatSessionID: chatSessionID,
 			Title:         title,
-			MessageCount:  len(i.sessionStore.Load(localID)),
+			MessageCount:  i.sessionStore.MessageCount(localID),
 			Status:        "imported",
 		})
 	}
@@ -242,13 +242,13 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 	copy(sorted, links)
 	sort.SliceStable(sorted, func(a, b int) bool {
 		left, right := sorted[a], sorted[b]
-		leftCount := len(i.sessionStore.Load(left.LocalSessionID))
-		rightCount := len(i.sessionStore.Load(right.LocalSessionID))
+		leftCount := i.sessionStore.MessageCount(left.LocalSessionID)
+		rightCount := i.sessionStore.MessageCount(right.LocalSessionID)
 		if leftCount != rightCount {
 			return leftCount > rightCount
 		}
-		leftTopic := i.hasTopic(left.LocalSessionID)
-		rightTopic := i.hasTopic(right.LocalSessionID)
+		leftTopic := i.hasTopic(owner, left.LocalSessionID)
+		rightTopic := i.hasTopic(owner, right.LocalSessionID)
 		if leftTopic != rightTopic {
 			return leftTopic
 		}
@@ -259,7 +259,7 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 	survivorRecord := i.sessionStore.LoadRecord(survivorID)
 	titleCandidate := strings.TrimSpace(survivorRecord.Title)
 	pinned := survivorRecord.Pinned != nil && *survivorRecord.Pinned
-	topic, _ := i.topicStore.Load(survivorID)
+	topic, _ := i.topicStore.Load(ownerValue(owner), survivorID)
 
 	var parentMessageID *int64
 	generation := 1
@@ -291,7 +291,7 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 		}
 		pinned = pinned || (record.Pinned != nil && *record.Pinned)
 		if topic == nil {
-			topic, _ = i.topicStore.Load(link.LocalSessionID)
+			topic, _ = i.topicStore.Load(ownerValue(owner), link.LocalSessionID)
 		}
 		if parentMessageID == nil {
 			parentMessageID = link.ParentMessageID
@@ -323,9 +323,9 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 		_, _ = i.sessionStore.SetPinned(survivorID, true)
 	}
 	if topic != nil {
-		_, _, _ = i.topicStore.Save(survivorID, *topic)
+		_, _, _ = i.topicStore.Save(ownerValue(effectiveOwner), survivorID, *topic)
 	} else {
-		_, _, _ = i.topicStore.Save(survivorID, fallbackTopicDocument(survivorTitle, messages))
+		_, _, _ = i.topicStore.Save(ownerValue(effectiveOwner), survivorID, fallbackTopicDocument(survivorTitle, messages))
 	}
 
 	for _, link := range sorted {
@@ -334,7 +334,7 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 		}
 		duplicateID := link.LocalSessionID
 		_ = i.sessionStore.Delete(duplicateID)
-		_ = i.topicStore.Delete(duplicateID)
+		_ = i.topicStore.Delete(ownerValue(effectiveOwner), duplicateID)
 		_ = i.linkStore.Delete(duplicateID)
 	}
 
@@ -353,8 +353,15 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 	return survivorID, true
 }
 
-func (i *Importer) hasTopic(sessionID string) bool {
-	doc, err := i.topicStore.Load(sessionID)
+func ownerValue(owner *string) string {
+	if owner == nil {
+		return ""
+	}
+	return strings.TrimSpace(*owner)
+}
+
+func (i *Importer) hasTopic(owner *string, sessionID string) bool {
+	doc, err := i.topicStore.Load(ownerValue(owner), sessionID)
 	return err == nil && doc != nil
 }
 
@@ -380,11 +387,11 @@ func (i *Importer) importOne(chatSessionID, localID, title string, owner *string
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	})
-	i.writeTopic(localID, title, messages, generateTopics)
+	i.writeTopic(owner, localID, title, messages, generateTopics)
 	return nil
 }
 
-func (i *Importer) writeTopic(localID, title string, messages []model.ChatMessage, generateTopics bool) {
+func (i *Importer) writeTopic(owner *string, localID, title string, messages []model.ChatMessage, generateTopics bool) {
 	var document *model.TopicDocument
 	if generateTopics && i.topicUpdater != nil {
 		lastQuestion := ""
@@ -408,7 +415,7 @@ func (i *Importer) writeTopic(localID, title string, messages []model.ChatMessag
 		fallback := fallbackTopicDocument(title, messages)
 		document = &fallback
 	}
-	_, _, _ = i.topicStore.Save(localID, *document)
+	_, _, _ = i.topicStore.Save(ownerValue(owner), localID, *document)
 }
 
 func FormatSyncError(err error) string {

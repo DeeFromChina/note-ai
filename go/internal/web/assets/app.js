@@ -8,6 +8,12 @@ const state = {
   autoSyncStarted: false,
   accountLoading: false,
   accountStatus: null,
+  chatNavActive: -1,
+  topicCollapsed: false,
+  sessionHasMore: false,
+  sessionNextBefore: 0,
+  sessionTotalMessages: 0,
+  sessionLoadingMore: false,
 };
 
 const elements = {
@@ -28,7 +34,14 @@ const elements = {
   updatePill: document.getElementById("update-pill"),
   sessionList: document.getElementById("session-list"),
   sessionTitle: document.getElementById("session-title"),
+  workspace: document.getElementById("workspace"),
+  topicPanel: document.getElementById("topic-panel"),
+  topicCollapseButton: document.getElementById("topic-collapse-btn"),
+  topicExpandButton: document.getElementById("topic-expand-btn"),
   chatStream: document.getElementById("chat-stream"),
+  chatNav: document.getElementById("chat-nav"),
+  chatNavRail: document.getElementById("chat-nav-rail"),
+  chatNavList: document.getElementById("chat-nav-list"),
   composerForm: document.getElementById("composer-form"),
   messageInput: document.getElementById("message-input"),
   statusText: document.getElementById("status-text"),
@@ -97,6 +110,7 @@ function enterApp(user) {
   refreshAccountMenu();
   autoSyncDeepseekHistory();
   checkForUpdates();
+  syncTopicToggleVisibility();
 }
 
 async function checkForUpdates() {
@@ -125,6 +139,18 @@ function showAuth() {
   elements.authPassword.value = "";
   elements.authPasswordConfirm.value = "";
   setAuthMode(state.authMode || "login");
+}
+
+function setTopicCollapsed(collapsed) {
+  state.topicCollapsed = collapsed;
+  elements.workspace.classList.toggle("topic-collapsed", collapsed);
+  syncTopicToggleVisibility();
+}
+
+function syncTopicToggleVisibility() {
+  const isWide = window.matchMedia("(min-width: 1081px)").matches;
+  elements.topicCollapseButton.hidden = !isWide;
+  elements.topicExpandButton.hidden = !isWide || !state.topicCollapsed;
 }
 
 function setAuthMode(mode) {
@@ -163,8 +189,11 @@ function bindEvents() {
     );
   });
   elements.headerLogoutButton.addEventListener("click", logout);
+  elements.topicCollapseButton.addEventListener("click", () => setTopicCollapsed(true));
+  elements.topicExpandButton.addEventListener("click", () => setTopicCollapsed(false));
   elements.composerForm.addEventListener("submit", onSubmit);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
+  elements.chatStream.addEventListener("scroll", () => updateActiveQuestion(false), { passive: true });
   elements.newSessionButton.addEventListener("click", () => {
     createFreshSession();
     renderSessions();
@@ -189,6 +218,7 @@ function bindEvents() {
   window.addEventListener("resize", () => {
     closeSessionMenu();
     closeAccountMenu();
+    syncTopicToggleVisibility();
   });
   elements.deepseekClose.addEventListener("click", closeDeepseekModal);
   elements.deepseekModal.addEventListener("click", (event) => {
@@ -311,11 +341,73 @@ async function loadSession(sessionId) {
     return;
   }
   state.currentSessionId = payload.session_id;
+  state.sessionHasMore = Boolean(payload.has_more);
+  state.sessionNextBefore = payload.next_before || 0;
+  state.sessionTotalMessages = payload.total_messages || 0;
   renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
   appendMessages(payload.messages || [], { reset: true });
+  renderLoadEarlier();
   renderTopic(payload.topic_document);
   renderSessions();
   setBusy(false, "主题已载入");
+}
+
+async function loadEarlierMessages() {
+  if (!state.currentSessionId || !state.sessionHasMore || state.sessionLoadingMore) return;
+  state.sessionLoadingMore = true;
+  renderLoadEarlier();
+  try {
+    const query = `limit=50&before=${state.sessionNextBefore}`;
+    const response = await apiFetch(`/api/session/${encodeURIComponent(state.currentSessionId)}?${query}`);
+    const payload = await response.json();
+    if (!response.ok) {
+      setBusy(false, payload.error || "载入更早消息失败");
+      return;
+    }
+    state.sessionHasMore = Boolean(payload.has_more);
+    state.sessionNextBefore = payload.next_before || 0;
+    prependMessages(payload.messages || []);
+    renderLoadEarlier();
+    setBusy(false, "已载入更早消息");
+  } finally {
+    state.sessionLoadingMore = false;
+    renderLoadEarlier();
+  }
+}
+
+function renderLoadEarlier() {
+  const existing = document.getElementById("load-earlier-bar");
+  if (existing) existing.remove();
+  if (!state.sessionHasMore) return;
+
+  const bar = document.createElement("div");
+  bar.id = "load-earlier-bar";
+  bar.className = "load-earlier-bar";
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "load-earlier-btn";
+  button.textContent = state.sessionLoadingMore ? "正在载入..." : "载入更早的消息";
+  button.disabled = state.sessionLoadingMore;
+  button.addEventListener("click", loadEarlierMessages);
+
+  bar.appendChild(button);
+  elements.chatStream.insertBefore(bar, elements.chatStream.firstChild);
+}
+
+function prependMessages(messages) {
+  if (!messages.length) return;
+  const bar = document.getElementById("load-earlier-bar");
+  const anchor = bar ? bar.nextSibling : elements.chatStream.firstChild;
+  const scrollHeightBefore = elements.chatStream.scrollHeight;
+  const scrollTopBefore = elements.chatStream.scrollTop;
+  const fragment = document.createDocumentFragment();
+  for (const message of messages) {
+    fragment.appendChild(renderMessage(message));
+  }
+  elements.chatStream.insertBefore(fragment, anchor);
+  elements.chatStream.scrollTop = scrollTopBefore + (elements.chatStream.scrollHeight - scrollHeightBefore);
+  refreshChatNav();
 }
 
 const SESSION_GROUPS = ["置顶", "今天", "昨天", "7日内", "历史"];
@@ -401,6 +493,7 @@ function appendMessages(messages, { reset }) {
   }
   if (!messages.length) {
     renderGuide();
+    refreshChatNav();
     return;
   }
 
@@ -412,6 +505,104 @@ function appendMessages(messages, { reset }) {
     elements.chatStream.appendChild(renderMessage(message));
   }
   elements.chatStream.scrollTop = elements.chatStream.scrollHeight;
+  refreshChatNav();
+}
+
+function refreshChatNav() {
+  const nodes = questionNodes();
+  const rail = elements.chatNavRail;
+  const list = elements.chatNavList;
+  rail.innerHTML = "";
+  list.innerHTML = "";
+
+  nodes.forEach((node, index) => {
+    const bubble = node.querySelector(".message-bubble");
+    const text = String(bubble ? bubble.textContent : "").replace(/\s+/g, " ").trim() || `问题 ${index + 1}`;
+    const label = text.length > 10 ? `${text.slice(0, 10)}…` : text;
+
+    const line = document.createElement("button");
+    line.className = "chat-nav-line";
+    line.type = "button";
+    line.setAttribute("aria-label", label);
+    line.setAttribute("title", label);
+    line.addEventListener("click", () => scrollToQuestion(index));
+    rail.appendChild(line);
+
+    const item = document.createElement("button");
+    item.className = "chat-nav-item";
+    item.type = "button";
+    item.setAttribute("aria-label", label);
+    item.setAttribute("title", text);
+
+    const itemText = document.createElement("span");
+    itemText.className = "chat-nav-item-text";
+    itemText.textContent = label;
+
+    const mark = document.createElement("span");
+    mark.className = "chat-nav-item-mark";
+
+    item.append(itemText, mark);
+    item.addEventListener("click", () => scrollToQuestion(index));
+    list.appendChild(item);
+  });
+
+  elements.chatNav.hidden = nodes.length === 0;
+  if (!nodes.length) {
+    state.chatNavActive = -1;
+    return;
+  }
+  updateActiveQuestion(true);
+}
+
+function questionNodes() {
+  return Array.from(elements.chatStream.children).filter(
+    (node) => node.classList.contains("message") && node.classList.contains("user")
+  );
+}
+
+function scrollToQuestion(index) {
+  const node = questionNodes()[index];
+  if (!node) return;
+  node.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function updateActiveQuestion(force) {
+  const nodes = questionNodes();
+  if (!nodes.length) {
+    state.chatNavActive = -1;
+    return;
+  }
+  const streamTop = elements.chatStream.getBoundingClientRect().top;
+  let active = 0;
+  nodes.forEach((node, index) => {
+    if (node.getBoundingClientRect().top - streamTop <= 48) active = index;
+  });
+  if (!force && active === state.chatNavActive) return;
+  state.chatNavActive = active;
+
+  const lines = elements.chatNavRail.children;
+  const items = elements.chatNavList.children;
+  for (let index = 0; index < lines.length; index += 1) {
+    lines[index].classList.toggle("active", index === active);
+  }
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    const isActive = index === active;
+    item.classList.toggle("active", isActive);
+    if (isActive) keepNavItemVisible(item, elements.chatNavList);
+  }
+  keepNavItemVisible(lines[active], elements.chatNavRail);
+}
+
+function keepNavItemVisible(item, container) {
+  if (!item || !container.clientHeight) return;
+  const containerRect = container.getBoundingClientRect();
+  const itemRect = item.getBoundingClientRect();
+  if (itemRect.top < containerRect.top) {
+    container.scrollTop -= containerRect.top - itemRect.top;
+  } else if (itemRect.bottom > containerRect.bottom) {
+    container.scrollTop += itemRect.bottom - containerRect.bottom;
+  }
 }
 
 function renderGuide() {
@@ -644,8 +835,12 @@ function renderSessionTitle(title) {
 
 function createFreshSession() {
   state.currentSessionId = `web-${Date.now()}`;
+  state.sessionHasMore = false;
+  state.sessionNextBefore = 0;
+  state.sessionTotalMessages = 0;
   renderSessionTitle("新的讨论主题");
   appendMessages([], { reset: true });
+  renderLoadEarlier();
   renderTopic(null);
   setBusy(false, "等待提问");
 }

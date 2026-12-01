@@ -237,60 +237,38 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listSessions(owner string) []SessionSummary {
-	ids := s.sessionStore.ListSessionIDs(&owner)
-	summaries := make([]SessionSummary, 0, len(ids))
+	metas := s.sessionStore.ListMetas(owner)
+	summaries := make([]SessionSummary, 0, len(metas))
 
-	for _, id := range ids {
-		if !store.IsVisibleTo(s.sessionStore.LoadRecord(id), owner) {
-			continue
-		}
-		messages := s.sessionStore.Load(id)
-		record := s.sessionStore.LoadRecord(id)
-		topicDoc, _ := s.topicStore.Load(id)
+	for _, meta := range metas {
+		topicDoc, _ := s.topicStore.Load(owner, meta.SessionID)
 
-		lastContent := ""
-		lastCreatedAt := ""
-		if len(messages) > 0 {
-			last := messages[len(messages)-1]
-			lastContent = last.Content
-			lastCreatedAt = last.CreatedAt
-		}
-
-		customTitle := s.sessionStore.GetTitle(id)
-		title := customTitle
+		title := strings.TrimSpace(meta.Title)
 		if title == "" {
 			if topicDoc != nil {
 				title = topicDoc.Title
 			} else {
-				title = id
+				title = meta.SessionID
 			}
 		}
 
-		updatedAt := store.LatestLocalActivity(record.UpdatedAt, lastCreatedAt)
+		updatedAt := store.LatestLocalActivity(meta.UpdatedAt, meta.LastMessageAt)
 		if updatedAt == "" && topicDoc != nil {
 			updatedAt = topicDoc.UpdatedAt
 		}
 
-		turns := 0
+		turns := meta.AssistantTurns
 		if topicDoc != nil {
 			turns = topicDoc.Turns
-		} else {
-			for _, msg := range messages {
-				if msg.Role == "assistant" {
-					turns++
-				}
-			}
 		}
 
-		preview := truncateRunes(lastContent, 80)
-
 		summaries = append(summaries, SessionSummary{
-			SessionID: id,
+			SessionID: meta.SessionID,
 			Title:     title,
 			UpdatedAt: updatedAt,
 			Turns:     turns,
-			Preview:   preview,
-			Pinned:    record.Pinned != nil && *record.Pinned,
+			Preview:   truncateRunes(meta.LastPreview, 80),
+			Pinned:    meta.Pinned,
 		})
 	}
 

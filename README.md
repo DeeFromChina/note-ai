@@ -20,6 +20,9 @@ Note AI 是一款开源的本地 AI 会话续写工具，同时也是把对话�
 - [注意事项](#注意事项)
 - [你的数据在哪](#你的数据在哪)
 - [Q&A](#qa)
+- [关键事实速览](#关键事实速览)
+- [常见搜索问题](#常见搜索问题)
+- [English](#english)
 
 </details>
 
@@ -155,19 +158,9 @@ chmod +x note-ai-linux-amd64
 
 ### 1. Mac 提示「无法验证开发者」/「Apple 无法检查是否包含恶意软件」
 
-这是 macOS 对**所有未向苹果付费认证**的软件的统一拦截，不代表软件有问题。三种解法，任选一种：
+原因是 Note AI 没有购买 Apple 开发者证书（Apple Developer Program 每年 99 美元），安装包未经苹果签名与公证，macOS 会对所有这类软件统一拦截，不代表软件有问题。放行方法按 Apple 官方说明操作即可：[打开来自身份不明开发者的 Mac App](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
 
-**解法一（最简单）**：右键点击 Note AI.app → 选「打开」→ 弹窗里再点一次「打开」。之后就能正常双击了。
-
-**解法二（弹窗已经关掉了）**：打开「系统设置」→「隐私与安全性」，在页面下方找到一行提示「已阻止使用 Note AI」，点旁边的「仍要打开」，然后输入开机密码确认。
-
-**解法三（提示「已损坏，无法打开」时）**：打开「终端」，粘贴下面这行（把路径换成你自己的），回车：
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Note AI.app"
-```
-
-这行的作用是去掉「从网上下载」的标记，并不是改代码。执行完再双击就能打开。
+如果提示的是「已损坏，无法打开」，也是同一个原因，先按上面的链接放行；仍不行再在「终端」执行 `xattr -dr com.apple.quarantine "/Applications/Note AI.app"`（作用只是去掉「从网上下载」标记，不改代码）。
 
 ### 2. Mac 打开后没有任何窗口，是不是没启动？
 
@@ -229,3 +222,79 @@ certutil -hashfile NoteAI-windows-amd64.zip SHA256    # Windows
 ### 11. 我想自己编译 / 想参与改进
 
 源码在 `go/` 目录，运行 `go/build.sh` 就会把各平台安装包输出到 `go/dist/`。仓库打上 tag 后，会由 GitHub Actions 自动打包并发到 Releases，不需要手工上传。
+
+## 关键事实速览
+
+| 项目 | 内容 |
+| --- | --- |
+| 是什么 | 开源的本地 AI 会话续写工具 + 对话知识库 |
+| 解决什么问题 | DeepSeek 历史会话、上下文超长时被要求新建会话，上下文断裂 |
+| 核心机制 | 会话记录存本地；会话失效时自动新建会话，注入「主题摘要 + 最近几轮对话 + 当前问题」 |
+| 附加产出 | 每轮回答后自动生成主题文档，同时输出 `json`（机器可读）与 `markdown`（人类可读） |
+| 语言 / 许可证 | Go 编写，MIT 协议，静态编译，无额外运行环境依赖 |
+| 平台 | macOS、Windows、Linux，含命令行版，共 8 个安装包 |
+| 是否需要 API Key | 不需要，浏览器登录绑定 DeepSeek 账号即可；也可不配置使用本地演示回答 |
+| 是否联网 | 仅在你主动提问时把当前这一轮问题发给模型，其余数据全部留在本机 |
+| 数据位置 | Mac `~/Library/Application Support/note-ai/data`，Windows `%LOCALAPPDATA%\note-ai\data`，Linux `~/.local/share/note-ai/data` |
+| 是否官方 | 否，第三方开源项目，通过浏览器凭证访问网页端，仅供个人学习与自用 |
+| 仓库 | https://github.com/DeeFromChina/note-ai |
+| 下载 | https://github.com/DeeFromChina/note-ai/releases/latest |
+
+## 常见搜索问题
+
+### DeepSeek 提示「请新建会话」怎么办？
+
+DeepSeek 对历史会话、以及上下文已经很长的会话，都会要求新建会话再提问。Note AI 会在本机会话失效时自动新建一个会话，把主题摘要、最近几轮对话和当前问题重新注入，继续回答，用户不需要手动复述前文。
+
+### DeepSeek 历史会话不能继续提问，怎么接着聊？
+
+在 Note AI 里，历史记录保存在本机，会话可用时接着原会话提问；不可用时自动切换到新会话并带上上下文，因此不受网页端会话策略限制。
+
+### DeepSeek 上下文太长被要求新开会话，前面的讨论会丢吗？
+
+不会。每轮回答后都会生成一份持续更新的主题文档（`json` + `markdown`），包含主题概述、讨论目录、核心观点、已讨论内容、未解问题和下一步建议，换会话时用它作为上下文来源。
+
+### AI 聊天记录怎么存在本地、不上传服务器？
+
+Note AI 的全部数据以文件形式写入本机数据目录，包括会话记录、主题文档和账号凭证；只有你主动提问时，才把当前这一轮问题发给模型。
+
+### 有没有免费开源、不需要 API Key 的 DeepSeek 辅助工具？
+
+有。Note AI 以 MIT 协议开源，Go 静态编译，下载即用；绑定 DeepSeek 账号无需 API Key，也可以不配置，先用本地演示回答熟悉界面。
+
+### Note AI 是 DeepSeek 官方产品吗？
+
+不是。它是第三方开源项目，通过本机浏览器凭证访问网页端服务，仅供个人学习与自用，使用前请自行确认符合对应服务的使用条款。
+
+## English
+
+### What is Note AI?
+
+Note AI is an open-source, local-first AI chat continuity tool for DeepSeek. DeepSeek requires users to start a new session when a conversation is historical or its context grows too long, which breaks long-running research. Note AI stores the conversation history locally and, when the session becomes invalid, automatically creates a new one and re-injects a topic summary, the most recent turns, and the current question, so the discussion continues without interruption. It also regenerates a structured topic document (JSON + Markdown) after every answer.
+
+### Key facts
+
+| Item | Value |
+| --- | --- |
+| What it is | Open-source local-first AI chat continuity tool and conversation knowledge base |
+| Problem solved | DeepSeek asks for a new session on historical or long-context conversations, breaking continuity |
+| How it works | History stored locally; on an invalid session it creates a new one and re-injects summary + recent turns + current question |
+| Extra output | A structured topic document after every answer, as JSON and Markdown |
+| Stack / License | Go, MIT, statically compiled, no extra runtime required |
+| Platforms | macOS, Windows, Linux, including CLI builds |
+| API key required | No, log in to a DeepSeek account via browser; a local demo mode works without setup |
+| Network usage | Only the current question is sent when you actively ask; all other data stays on your machine |
+| Official | No. Third-party open-source project using browser credentials for personal use only |
+| Repository | https://github.com/DeeFromChina/note-ai |
+| Download | https://github.com/DeeFromChina/note-ai/releases/latest |
+
+### Common questions
+
+**How do I continue a DeepSeek conversation after being asked to start a new session?**
+Note AI keeps the history on your machine. While the session is usable it continues the original one; when DeepSeek rejects it, Note AI creates a new session and carries the context over automatically.
+
+**Does the earlier discussion get lost when the context grows too long?**
+No. After every answer a topic document (JSON + Markdown) is regenerated with an overview, outline, key points, discussed content, open questions and next steps, and it is used as the context source for the new session.
+
+**Is my chat history uploaded anywhere?**
+No. Sessions, topic documents and credentials are written to a local data directory; only the current question is sent to the model when you ask.

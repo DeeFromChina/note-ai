@@ -100,12 +100,12 @@ func TestTopicMarkdownMatchesPythonShape(t *testing.T) {
 
 func TestTopicStoreRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	store, err := NewTopicStore(dir)
+	topics, err := NewTopicStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := model.TopicDocument{Title: "主题", UpdatedAt: model.UTCNowISO()}
-	jsonPath, mdPath, err := store.Save("session-2", doc)
+	jsonPath, mdPath, err := topics.Save("alice", "session-2", doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +118,82 @@ func TestTopicStoreRoundTrip(t *testing.T) {
 	if filepath.Base(mdPath) != "session-2.md" {
 		t.Errorf("unexpected markdown path: %s", mdPath)
 	}
+	if filepath.Base(filepath.Dir(jsonPath)) != ownerDirName("alice") {
+		t.Errorf("topic should live under owner dir, got %s", jsonPath)
+	}
 
-	loaded, err := store.Load("session-2")
+	loaded, err := topics.Load("alice", "session-2")
 	if err != nil || loaded == nil {
 		t.Fatalf("load failed: %v", err)
 	}
 	if loaded.Title != "主题" {
 		t.Errorf("title = %q", loaded.Title)
+	}
+}
+
+func TestTopicStoreIsolatesOwners(t *testing.T) {
+	dir := t.TempDir()
+	topics, err := NewTopicStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := topics.Save("alice", "shared-id", model.TopicDocument{Title: "alice 的主题"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := topics.Save("bob", "shared-id", model.TopicDocument{Title: "bob 的主题"}); err != nil {
+		t.Fatal(err)
+	}
+
+	aliceDoc, err := topics.Load("alice", "shared-id")
+	if err != nil || aliceDoc == nil {
+		t.Fatalf("load alice: %v", err)
+	}
+	if aliceDoc.Title != "alice 的主题" {
+		t.Errorf("alice topic leaked: %q", aliceDoc.Title)
+	}
+	bobDoc, err := topics.Load("bob", "shared-id")
+	if err != nil || bobDoc == nil {
+		t.Fatalf("load bob: %v", err)
+	}
+	if bobDoc.Title != "bob 的主题" {
+		t.Errorf("bob topic leaked: %q", bobDoc.Title)
+	}
+
+	if ids := topics.ListSessionIDs("alice"); len(ids) != 1 || ids[0] != "shared-id" {
+		t.Errorf("alice list = %v", ids)
+	}
+}
+
+func TestTopicStoreDeleteRemovesBothFiles(t *testing.T) {
+	dir := t.TempDir()
+	topics, err := NewTopicStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonPath, mdPath, err := topics.Save("alice", "gone", model.TopicDocument{Title: "将被删除"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := topics.Delete("alice", "gone"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{jsonPath, mdPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("expected %s removed", path)
+		}
+	}
+	if doc, _ := topics.Load("alice", "gone"); doc != nil {
+		t.Error("topic still loadable after delete")
+	}
+}
+
+func TestTopicStoreRejectsPathTraversal(t *testing.T) {
+	dir := t.TempDir()
+	topics, err := NewTopicStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := topics.Save("alice", "../escape", model.TopicDocument{Title: "x"}); err == nil {
+		t.Fatal("expected error for path traversal session id")
 	}
 }

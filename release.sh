@@ -103,6 +103,9 @@ bump_version() {
   local base="$1" kind="$2"
   local major minor patch
   IFS='.' read -r major minor patch <<<"$base"
+  major=$((10#$major))
+  minor=$((10#$minor))
+  patch=$((10#$patch))
   case "$kind" in
     patch) patch=$((patch + 1)) ;;
     minor) minor=$((minor + 1)); patch=0 ;;
@@ -116,6 +119,8 @@ version_gt() {
   local l1 l2 l3 r1 r2 r3
   IFS='.' read -r l1 l2 l3 <<<"$1"
   IFS='.' read -r r1 r2 r3 <<<"$2"
+  l1=$((10#$l1)); l2=$((10#$l2)); l3=$((10#$l3))
+  r1=$((10#$r1)); r2=$((10#$r2)); r3=$((10#$r3))
   if [ "$l1" -ne "$r1" ]; then
     if [ "$l1" -gt "$r1" ]; then return 0; else return 1; fi
   fi
@@ -215,7 +220,7 @@ validate_version "$VERSION"
 
 new_tag="v${VERSION}"
 
-if printf '%s\n' "$remote_names" | grep -qx "${new_tag}"; then
+if printf '%s\n' "$remote_names" | grep -qFx "${new_tag}"; then
   log "远端已存在 tag ${new_tag}，该版本已发布，无需重复发布"
   exit 0
 fi
@@ -254,7 +259,10 @@ fi
 
 if [ "$ASSUME_YES" -eq 0 ]; then
   printf '[release] 确认发布 v%s 到 %s? [y/N] ' "$VERSION" "$REPO_SLUG"
-  read -r reply
+  if ! read -r reply; then
+    printf '\n'
+    die "无法读取确认输入（非交互环境请加 -y 跳过确认）"
+  fi
   case "$reply" in
     y|Y|yes|YES) ;;
     *) die "已取消发布" ;;
@@ -263,7 +271,9 @@ fi
 
 if [ "$recover_mode" -eq 0 ]; then
   update_readme "$VERSION"
-  git add README.md
+  if [ -f README.md ]; then
+    git add README.md
+  fi
   if ! git diff --cached --quiet; then
     git commit -m "chore(release): v${VERSION}"
   else

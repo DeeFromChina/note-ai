@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+
+	"noteai/internal/store"
 )
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +32,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.Method == http.MethodGet:
-		s.writeSessionPayload(w, sessionID, user)
+		s.writeSessionPayload(w, r, sessionID, user)
 	case r.Method == http.MethodPost && strings.HasSuffix(sessionID, "/title"):
 		s.handleSessionTitle(w, r, strings.Trim(strings.TrimSuffix(sessionID, "/title"), "/"), user)
 	case r.Method == http.MethodPost && strings.HasSuffix(sessionID, "/pin"):
@@ -49,13 +52,22 @@ func (s *Server) assertSessionVisible(w http.ResponseWriter, sessionID, owner st
 	return true
 }
 
-func (s *Server) writeSessionPayload(w http.ResponseWriter, sessionID, owner string) {
+func (s *Server) writeSessionPayload(w http.ResponseWriter, r *http.Request, sessionID, owner string) {
 	if !s.assertSessionVisible(w, sessionID, owner) {
 		return
 	}
-	messages := s.sessionStore.Load(sessionID)
-	topicDoc, _ := s.topicStore.Load(sessionID)
-	if len(messages) == 0 && topicDoc == nil {
+
+	limit := pageLimit(r.URL.Query().Get("limit"))
+	beforeSeq := pageBeforeSeq(r.URL.Query().Get("before"))
+
+	messages, nextBefore, hasMore, err := s.sessionStore.LoadPage(sessionID, beforeSeq, limit)
+	if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	meta, hasMeta := s.sessionStore.Meta(sessionID)
+	topicDoc, _ := s.topicStore.Load(owner, sessionID)
+	if !hasMeta && len(messages) == 0 && topicDoc == nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "Session '" + sessionID + "' not found"})
 		return
 	}
@@ -63,7 +75,7 @@ func (s *Server) writeSessionPayload(w http.ResponseWriter, sessionID, owner str
 	topicMarkdown := ""
 	var topicJSON any
 	if topicDoc != nil {
-		topicMarkdown = readMarkdown(s.topicStore, sessionID)
+		topicMarkdown = readMarkdown(s.topicStore, owner, sessionID)
 		topicJSON = topicDoc
 	}
 
@@ -71,15 +83,37 @@ func (s *Server) writeSessionPayload(w http.ResponseWriter, sessionID, owner str
 		"session_id":     sessionID,
 		"session_title":  s.sessionStore.GetTitle(sessionID),
 		"messages":       messages,
+		"has_more":       hasMore,
+		"next_before":    nextBefore,
+		"total_messages": meta.MessageCount,
 		"topic_document": topicJSON,
 		"topic_markdown": topicMarkdown,
 	})
 }
 
-func readMarkdown(store interface {
-	MarkdownPath(string) (string, error)
-}, sessionID string) string {
-	path, err := store.MarkdownPath(sessionID)
+func pageLimit(raw string) int {
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value <= 0 {
+		return store.DefaultPageSize
+	}
+	if value > 500 {
+		return 500
+	}
+	return value
+}
+
+func pageBeforeSeq(raw string) int64 {
+	value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || value < 0 {
+		return 0
+	}
+	return value
+}
+
+func readMarkdown(topicStore interface {
+	MarkdownPath(string, string) (string, error)
+}, owner, sessionID string) string {
+	path, err := topicStore.MarkdownPath(owner, sessionID)
 	if err != nil {
 		return ""
 	}
@@ -136,6 +170,10 @@ func (s *Server) handleSessionDelete(w http.ResponseWriter, sessionID, owner str
 		return
 	}
 	if err := s.sessionStore.Delete(sessionID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := s.topicStore.Delete(owner, sessionID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}

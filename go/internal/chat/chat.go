@@ -65,6 +65,8 @@ func NewService(settings config.Settings, llmClient llm.Client, manager ManagerP
 	}
 }
 
+const contextMessageWindow = 40
+
 func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	question = strings.TrimSpace(question)
@@ -80,8 +82,8 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 		return Result{}, ErrForeignOwner
 	}
 
-	history := s.sessionStore.Load(sessionID)
-	existingDocument, _ := s.topicStore.Load(sessionID)
+	history := s.sessionStore.LoadTail(sessionID, contextMessageWindow)
+	existingDocument, _ := s.topicStore.Load(owner, sessionID)
 
 	var answer string
 	manager := s.manager()
@@ -103,25 +105,31 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 		answer = response
 	}
 
-	updatedHistory := make([]model.ChatMessage, 0, len(history)+2)
-	updatedHistory = append(updatedHistory, history...)
-	updatedHistory = append(updatedHistory, model.NewChatMessage("user", question), model.NewChatMessage("assistant", answer))
+	appended := []model.ChatMessage{model.NewChatMessage("user", question), model.NewChatMessage("assistant", answer)}
 
-	sessionPath, err := s.saveSession(sessionID, updatedHistory, owner)
+	var ownerPatch *string
+	if owner != "" {
+		ownerValue := owner
+		ownerPatch = &ownerValue
+	}
+	updatedAt := model.UTCNowISO()
+	sessionPath, err := s.sessionStore.Append(sessionID, appended, store.MetaPatch{Owner: ownerPatch, UpdatedAt: &updatedAt})
 	if err != nil {
 		return Result{}, err
 	}
 
+	windowMessages := append(append(make([]model.ChatMessage, 0, len(history)+len(appended)), history...), appended...)
+
 	topicDegraded := false
 	topicError := ""
-	topicDocument, updateErr := s.topicUpdater.Update(updatedHistory, question, answer, existingDocument)
+	topicDocument, updateErr := s.topicUpdater.Update(windowMessages, question, answer, existingDocument)
 	if updateErr != nil {
-		topicDocument = s.buildFallbackDocument(existingDocument, updatedHistory, question)
+		topicDocument = s.buildFallbackDocument(sessionID, existingDocument, windowMessages, question)
 		topicDegraded = true
 		topicError = updateErr.Error()
 	}
 
-	topicJSONPath, topicMarkdownPath, err := s.topicStore.Save(sessionID, topicDocument)
+	topicJSONPath, topicMarkdownPath, err := s.topicStore.Save(owner, sessionID, topicDocument)
 	if err != nil {
 		return Result{}, err
 	}
@@ -138,21 +146,15 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 	}, nil
 }
 
-func (s *Service) saveSession(sessionID string, messages []model.ChatMessage, owner string) (string, error) {
-	updatedAt := model.UTCNowISO()
-	var ownerPtr *string
-	if owner != "" {
-		ownerValue := owner
-		ownerPtr = &ownerValue
-	}
-	return s.sessionStore.Save(sessionID, messages, nil, ownerPtr, &updatedAt)
-}
-
-func (s *Service) buildFallbackDocument(existing *model.TopicDocument, messages []model.ChatMessage, question string) model.TopicDocument {
+func (s *Service) buildFallbackDocument(sessionID string, existing *model.TopicDocument, messages []model.ChatMessage, question string) model.TopicDocument {
 	turns := 0
-	for _, message := range messages {
-		if message.Role == "assistant" {
-			turns++
+	if meta, ok := s.sessionStore.Meta(sessionID); ok {
+		turns = meta.AssistantTurns
+	} else {
+		for _, message := range messages {
+			if message.Role == "assistant" {
+				turns++
+			}
 		}
 	}
 	if existing != nil {
@@ -189,8 +191,8 @@ func (s *Service) buildChatMessages(history []model.ChatMessage, question string
 	return messages
 }
 
-func (s *Service) TopicMarkdown(sessionID string) (string, error) {
-	document, err := s.topicStore.Load(sessionID)
+func (s *Service) TopicMarkdown(owner, sessionID string) (string, error) {
+	document, err := s.topicStore.Load(owner, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -200,8 +202,8 @@ func (s *Service) TopicMarkdown(sessionID string) (string, error) {
 	return store.RenderTopicMarkdown(*document), nil
 }
 
-func (s *Service) ReadTopicMarkdown(sessionID string) (string, error) {
-	path, err := s.topicStore.MarkdownPath(sessionID)
+func (s *Service) ReadTopicMarkdown(owner, sessionID string) (string, error) {
+	path, err := s.topicStore.MarkdownPath(owner, sessionID)
 	if err != nil {
 		return "", err
 	}

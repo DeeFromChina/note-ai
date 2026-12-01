@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<trees>
+    <tree path="/.github" title="GitHub 配置目录">
+        <tree path="/.github/workflows" title="CI 工作流目录">
+            <tree path="/.github/workflows/release.yml" title="发布工作流：打 tag 时构建 linux/windows 产物并上传 Release 附件"/>
+        </tree>
+    </tree>
+    <tree path="/.gitignore" title="Git 忽略规则：构建产物、本地数据、密钥与编辑器目录"/>
+    <tree path="/.trae" title="TRAE 配置目录">
+        <tree path="/.trae/rules" title="项目规则目录">
+            <tree path="/.trae/rules/project_rules.md" title="项目规则：常用命令、macOS 安装流程、数据迁移与图标说明"/>
+        </tree>
+        <tree path="/.trae/skills" title="项目技能目录">
+            <tree path="/.trae/skills/release-version" title="发版技能目录">
+                <tree path="/.trae/skills/release-version/SKILL.md" title="发版技能：版本计算、打 tag 推送与失败重试说明"/>
+            </tree>
+            <tree path="/.trae/skills/project-kb" title="知识库技能目录">
+                <tree path="/.trae/skills/project-kb/SKILL.md" title="知识库技能：按索引查代码（query）与改码后同步校验（sync）"/>
+            </tree>
+        </tree>
+    </tree>
+    <tree path="/LICENSE" title="MIT 开源许可证"/>
+    <tree path="/README.md" title="项目说明：本地 AI 会话续写工具的功能定位、安装与使用方式"/>
+    <tree path="/DirectoryV3.xml" title="本文件：IDE 目录备注，记录项目各文件的用途"/>
+    <tree path="/release.sh" title="发布脚本：跑测试、同步 README 版本、打 tag 并推送触发 Release 工作流"/>
+    <tree path="/go" title="Go 后端与构建脚本目录">
+        <tree path="/go/.env.example" title="环境变量模板：LLM、数据目录、单用户模式、Chrome 路径等配置"/>
+        <tree path="/go/build.sh" title="构建脚本：交叉编译全平台产物、嵌入 Windows 图标、组装 macOS .app"/>
+        <tree path="/go/go.mod" title="Go 模块定义（module noteai）"/>
+        <tree path="/go/go.sum" title="Go 依赖校验和"/>
+        <tree path="/go/assets" title="应用图标资源目录">
+            <tree path="/go/assets/NoteAI-1024.png" title="应用图标 1024px 源图，便于预览与复用"/>
+            <tree path="/go/assets/NoteAI.icns" title="macOS 应用图标，打包时拷入 Contents/Resources"/>
+            <tree path="/go/assets/NoteAI.ico" title="Windows 应用图标，构建时嵌入 exe 资源"/>
+            <tree path="/go/assets/icon" title="图标生成脚本目录">
+                <tree path="/go/assets/icon/make_icon.py" title="图标生成脚本：绘制蓝底白 N 品牌标记，产出 icns/ico/png"/>
+            </tree>
+        </tree>
+        <tree path="/go/cmd" title="可执行程序入口目录">
+            <tree path="/go/cmd/note-ai" title="主程序入口目录">
+                <tree path="/go/cmd/note-ai/main.go" title="主程序入口：解析参数、校验数据格式、启动 Web 服务并打开浏览器"/>
+                <tree path="/go/cmd/note-ai/main_test.go" title="主程序入口测试：参数解析与数据目录解析"/>
+                <tree path="/go/cmd/note-ai/rsrc_windows_amd64.syso" title="Windows amd64 图标资源，由 rsrc 生成后自动链接进 exe"/>
+                <tree path="/go/cmd/note-ai/rsrc_windows_arm64.syso" title="Windows arm64 图标资源，由 rsrc 生成后自动链接进 exe"/>
+            </tree>
+            <tree path="/go/cmd/note-ai-migrate" title="数据迁移工具目录">
+                <tree path="/go/cmd/note-ai-migrate/main.go" title="数据迁移工具：schema 1 升级到 2，支持 dry-run 校验与原始文件归档"/>
+                <tree path="/go/cmd/note-ai-migrate/main_test.go" title="迁移工具测试：转换结果与归档行为校验"/>
+                <tree path="/go/cmd/note-ai-migrate/rsrc_windows_amd64.syso" title="迁移工具 Windows amd64 图标资源"/>
+                <tree path="/go/cmd/note-ai-migrate/rsrc_windows_arm64.syso" title="迁移工具 Windows arm64 图标资源"/>
+            </tree>
+        </tree>
+        <tree path="/go/internal" title="内部实现包目录">
+            <tree path="/go/internal/auth" title="认证模块目录">
+                <tree path="/go/internal/auth/auth.go" title="认证基础：密码哈希、凭据校验、Cookie 解析与构造"/>
+            </tree>
+            <tree path="/go/internal/chat" title="聊天服务模块目录">
+                <tree path="/go/internal/chat/chat.go" title="聊天服务：组织系统提示与上下文窗口，调用 LLM 生成续写"/>
+                <tree path="/go/internal/chat/chat_test.go" title="聊天服务测试"/>
+                <tree path="/go/internal/chat/payload_parity_test.go" title="请求负载对齐测试：与 Python 参考实现比对请求结构"/>
+                <tree path="/go/internal/chat/testdata" title="聊天测试夹具目录">
+                    <tree path="/go/internal/chat/testdata/chat_payload_fixture.json" title="聊天请求负载夹具数据"/>
+                </tree>
+            </tree>
+            <tree path="/go/internal/config" title="配置模块目录">
+                <tree path="/go/internal/config/config.go" title="配置加载：读取 .env 与环境变量生成 Settings"/>
+            </tree>
+            <tree path="/go/internal/dataformat" title="数据格式模块目录">
+                <tree path="/go/internal/dataformat/format.go" title="数据格式标记：schema 版本读写、旧格式检测与迁移提示"/>
+            </tree>
+            <tree path="/go/internal/deepseek" title="DeepSeek 网页端集成目录">
+                <tree path="/go/internal/deepseek/browser_login.go" title="浏览器登录：启动 Chrome 完成 DeepSeek 账号登录并回收凭据"/>
+                <tree path="/go/internal/deepseek/client.go" title="DeepSeek HTTP 客户端：浏览器请求头构造与错误类型"/>
+                <tree path="/go/internal/deepseek/completion.go" title="补全流程：发起请求、处理流式增量与会话失效重试"/>
+                <tree path="/go/internal/deepseek/credentials.go" title="凭据存储：账号增删查、活跃账号切换与摘要"/>
+                <tree path="/go/internal/deepseek/decode.go" title="JSON 解码工具：保留数字精度"/>
+                <tree path="/go/internal/deepseek/deepseek_test.go" title="DeepSeek 模块综合测试"/>
+                <tree path="/go/internal/deepseek/httpget.go" title="HTTP GET 辅助函数：超时控制与 JSON 解析"/>
+                <tree path="/go/internal/deepseek/jsonutil.go" title="JSON 原子写入与时间格式转换工具"/>
+                <tree path="/go/internal/deepseek/link_store.go" title="会话链接存储：本地会话与 DeepSeek 会话 ID 的映射"/>
+                <tree path="/go/internal/deepseek/parity_test.go" title="行为对齐测试：与 Python 参考实现比对输出"/>
+                <tree path="/go/internal/deepseek/pow.go" title="Proof-of-Work 挑战解析与求解"/>
+                <tree path="/go/internal/deepseek/pow_test.go" title="PoW 求解测试"/>
+                <tree path="/go/internal/deepseek/process_unix.go" title="Unix 平台进程分离实现（构建标签 !windows）"/>
+                <tree path="/go/internal/deepseek/process_windows.go" title="Windows 平台进程分离实现（构建标签 windows）"/>
+                <tree path="/go/internal/deepseek/realdata_verify_test.go" title="真实数据校验测试：需环境变量开启，校验实际数据目录"/>
+                <tree path="/go/internal/deepseek/seed_prompt.go" title="续写种子提示词：拼接回顾摘要与历史上下文"/>
+                <tree path="/go/internal/deepseek/session_manager.go" title="会话管理器：维护 DeepSeek 会话状态与回复封装"/>
+                <tree path="/go/internal/deepseek/stream.go" title="SSE 流解析：增量文本与元数据提取"/>
+                <tree path="/go/internal/deepseek/stream_test.go" title="SSE 流解析测试"/>
+                <tree path="/go/internal/deepseek/sync.go" title="会话同步导入：拉取 DeepSeek 历史并触发主题更新"/>
+                <tree path="/go/internal/deepseek/transcript.go" title="会话记录解析：切分问答轮次、清理提示词外壳"/>
+                <tree path="/go/internal/deepseek/testdata" title="DeepSeek 测试夹具目录">
+                    <tree path="/go/internal/deepseek/testdata/history_fixtures.json" title="历史会话解析夹具"/>
+                    <tree path="/go/internal/deepseek/testdata/pow_fixtures.json" title="PoW 挑战夹具"/>
+                    <tree path="/go/internal/deepseek/testdata/python_expected.json" title="Python 参考实现的期望输出"/>
+                    <tree path="/go/internal/deepseek/testdata/question_fixtures.json" title="提问解析夹具"/>
+                    <tree path="/go/internal/deepseek/testdata/seed_fixtures.json" title="续写种子提示词夹具"/>
+                    <tree path="/go/internal/deepseek/testdata/sse_fixtures.json" title="SSE 流式响应夹具"/>
+                    <tree path="/go/internal/deepseek/testdata/transcript_fixtures.json" title="会话记录解析夹具"/>
+                </tree>
+            </tree>
+            <tree path="/go/internal/llm" title="LLM 抽象模块目录">
+                <tree path="/go/internal/llm/llm.go" title="LLM 客户端抽象：OpenAI 兼容实现与本地 Demo 客户端"/>
+            </tree>
+            <tree path="/go/internal/model" title="核心数据模型目录">
+                <tree path="/go/internal/model/model.go" title="核心数据模型：消息、大纲节点、主题文档、会话记录"/>
+            </tree>
+            <tree path="/go/internal/responses" title="Responses 兼容层目录">
+                <tree path="/go/internal/responses/responses.go" title="OpenAI Responses API 兼容层：请求解析、响应 ID 编解码与 token 估算"/>
+                <tree path="/go/internal/responses/responses_test.go" title="Responses 兼容层测试"/>
+                <tree path="/go/internal/responses/testdata" title="Responses 测试夹具目录">
+                    <tree path="/go/internal/responses/testdata/responses_fixtures.json" title="Responses 请求与响应夹具"/>
+                </tree>
+            </tree>
+            <tree path="/go/internal/store" title="持久化存储模块目录">
+                <tree path="/go/internal/store/notify_store.go" title="更新提醒存储：记录已通知过的启动 ID，避免重复提示"/>
+                <tree path="/go/internal/store/notify_store_test.go" title="更新提醒存储测试"/>
+                <tree path="/go/internal/store/session_store.go" title="会话存储：元数据索引、分页读取与所有者隔离"/>
+                <tree path="/go/internal/store/store_test.go" title="存储层综合测试"/>
+                <tree path="/go/internal/store/timeutil.go" title="时间工具：时间戳解析、排序键与本地活动时间计算"/>
+                <tree path="/go/internal/store/timeutil_test.go" title="时间工具测试"/>
+                <tree path="/go/internal/store/topic_store.go" title="主题文档存储：Markdown 渲染、缓存与读写"/>
+            </tree>
+            <tree path="/go/internal/topic" title="主题文档生成模块目录">
+                <tree path="/go/internal/topic/outline.go" title="大纲合并与建议引擎：标题去重、节点合并与状态筛选"/>
+                <tree path="/go/internal/topic/prompt.go" title="主题提示词构造：摘要生成与细化提示词"/>
+                <tree path="/go/internal/topic/updater.go" title="主题更新器：依据对话增量刷新主题文档"/>
+                <tree path="/go/internal/topic/updater_test.go" title="主题更新器测试"/>
+                <tree path="/go/internal/topic/testdata" title="主题模块测试夹具目录">
+                    <tree path="/go/internal/topic/testdata/prompt_fixtures.json" title="主题提示词夹具"/>
+                </tree>
+            </tree>
+            <tree path="/go/internal/update" title="版本更新检查模块目录">
+                <tree path="/go/internal/update/update.go" title="版本更新检查：对比 GitHub 最新 tag 判断是否有新版本"/>
+                <tree path="/go/internal/update/update_test.go" title="版本更新检查测试"/>
+            </tree>
+            <tree path="/go/internal/version" title="版本号模块目录">
+                <tree path="/go/internal/version/version.go" title="版本号变量，构建时通过 ldflags 注入"/>
+            </tree>
+            <tree path="/go/internal/web" title="HTTP 服务与前端资源目录">
+                <tree path="/go/internal/web/assets" title="前端静态资源目录">
+                    <tree path="/go/internal/web/assets/app.css" title="前端样式：配色变量、布局与组件样式"/>
+                    <tree path="/go/internal/web/assets/app.js" title="前端逻辑：会话列表、聊天交互、账号与主题面板"/>
+                </tree>
+                <tree path="/go/internal/web/index.html" title="前端页面骨架，内嵌后由服务端直接返回"/>
+                <tree path="/go/internal/web/embed.go" title="内嵌资源服务：通过 go:embed 提供 index.html 与 assets"/>
+                <tree path="/go/internal/web/server.go" title="HTTP 服务器：路由注册、鉴权中间件与 JSON 响应封装"/>
+                <tree path="/go/internal/web/jobs.go" title="后台任务管理：登录与同步任务的状态跟踪"/>
+                <tree path="/go/internal/web/auth_handlers.go" title="认证接口：注册、登录、登出与下发 token"/>
+                <tree path="/go/internal/web/auth_handlers_test.go" title="认证接口测试"/>
+                <tree path="/go/internal/web/chat_handlers.go" title="聊天与 Responses 接口：普通补全与流式输出"/>
+                <tree path="/go/internal/web/chat_handlers_test.go" title="聊天接口测试"/>
+                <tree path="/go/internal/web/deepseek_handlers.go" title="DeepSeek 接口：账号管理、登录、凭据校验与同步"/>
+                <tree path="/go/internal/web/deepseek_handlers_test.go" title="DeepSeek 接口测试"/>
+                <tree path="/go/internal/web/session_handlers.go" title="会话接口：列表、分页、详情读取与删除"/>
+                <tree path="/go/internal/web/session_paging_test.go" title="会话分页测试：分页边界与元数据索引"/>
+                <tree path="/go/internal/web/topic_isolation_test.go" title="主题文档隔离测试：按所有者隔离与删除联动"/>
+                <tree path="/go/internal/web/version_handlers.go" title="版本接口：返回当前版本与更新状态"/>
+                <tree path="/go/internal/web/version_handlers_test.go" title="版本接口测试：单次检查与启动通知逻辑"/>
+            </tree>
+        </tree>
+        <tree path="/go/pow-solver" title="DeepSeek PoW 求解器子模块目录">
+            <tree path="/go/pow-solver/LICENSE" title="pow-solver 子模块许可证"/>
+            <tree path="/go/pow-solver/README.md" title="pow-solver 说明：DeepSeek PoW 求解器的算法支持与用法"/>
+            <tree path="/go/pow-solver/build.sh" title="pow-solver 独立构建脚本"/>
+            <tree path="/go/pow-solver/go.mod" title="pow-solver 子模块定义"/>
+            <tree path="/go/pow-solver/bench_test.go" title="求解性能基准测试"/>
+            <tree path="/go/pow-solver/keccak.go" title="DeepSeek 定制 Keccak 哈希实现"/>
+            <tree path="/go/pow-solver/solve.go" title="PoW 求解：挑战解析、哈希求解与目标难度校验"/>
+            <tree path="/go/pow-solver/solve_test.go" title="PoW 求解测试"/>
+            <tree path="/go/pow-solver/cmd" title="命令行入口目录">
+                <tree path="/go/pow-solver/cmd/pow-solver" title="pow-solver 命令目录">
+                    <tree path="/go/pow-solver/cmd/pow-solver/main.go" title="pow-solver 命令行入口：读取挑战并输出解"/>
+                </tree>
+            </tree>
+        </tree>
+    </tree>
+    <tree path="/docs" title="项目文档目录">
+        <tree path="/docs/设计文档.md" title="设计文档：依据现有实现反向整理的技术基线，含架构与模块说明"/>
+        <tree path="/docs/需求文档.md" title="需求文档：依据现有实现反向整理的功能需求基线"/>
+    </tree>
+    <tree path="/python" title="Python 参考实现目录（Go 版本的行为对齐基准）">
+        <tree path="/python/.env.example" title="Python 版环境变量模板：LLM、数据目录、单用户模式与 Chrome 路径"/>
+        <tree path="/python/pyproject.toml" title="Python 包定义：依赖、元信息与命令行入口"/>
+        <tree path="/python/note_ai" title="Python 核心包目录">
+            <tree path="/python/note_ai/__init__.py" title="包初始化：声明导出项与版本号"/>
+            <tree path="/python/note_ai/auth.py" title="认证：密码哈希、凭据校验与 Cookie 构造解析"/>
+            <tree path="/python/note_ai/chat_service.py" title="聊天服务：组织系统提示与上下文窗口，调用 LLM 生成续写"/>
+            <tree path="/python/note_ai/cli.py" title="命令行入口：交互式聊天循环与启动 Web 服务"/>
+            <tree path="/python/note_ai/config.py" title="配置加载：读取 .env 与环境变量生成 Settings"/>
+            <tree path="/python/note_ai/deepseek_credentials.py" title="凭据抓取：启动 Chrome、连接调试端口并通过 WebSocket 帧编解码提取账号令牌"/>
+            <tree path="/python/note_ai/deepseek_pow.py" title="PoW 求解：DeepSeek 定制哈希实现、挑战解析与难度校验"/>
+            <tree path="/python/note_ai/deepseek_request_queue.py" title="串行请求队列：限制并发、队列满与超时控制"/>
+            <tree path="/python/note_ai/deepseek_session_manager.py" title="会话管理：会话链接与凭据存储、续写种子提示词与历史裁剪"/>
+            <tree path="/python/note_ai/deepseek_web_client.py" title="DeepSeek 网页客户端：浏览器请求头、SSE 流解析与补全重试"/>
+            <tree path="/python/note_ai/llm_client.py" title="LLM 客户端：OpenAI 兼容实现与本地 Demo 客户端"/>
+            <tree path="/python/note_ai/models.py" title="数据模型：消息、大纲节点、主题文档及其序列化"/>
+            <tree path="/python/note_ai/outline.py" title="大纲合并与建议引擎：标题去重、节点合并与状态筛选"/>
+            <tree path="/python/note_ai/responses_service.py" title="OpenAI Responses API 兼容层：请求解析、响应 ID 编解码与 token 估算"/>
+            <tree path="/python/note_ai/storage.py" title="存储层：会话与主题文档读写、可见性判断与 Markdown 渲染"/>
+            <tree path="/python/note_ai/topic_document.py" title="主题文档更新器：依据对话增量刷新主题文档"/>
+            <tree path="/python/note_ai/web_app.py" title="WSGI Web 服务：路由注册、请求处理与会话摘要"/>
+            <tree path="/python/note_ai/web" title="Python 版前端资源目录">
+                <tree path="/python/note_ai/web/index.html" title="Python 版前端页面骨架"/>
+                <tree path="/python/note_ai/web/assets" title="Python 版前端静态资源目录">
+                    <tree path="/python/note_ai/web/assets/app.css" title="Python 版前端样式"/>
+                    <tree path="/python/note_ai/web/assets/app.js" title="Python 版前端逻辑：会话列表与聊天交互"/>
+                </tree>
+            </tree>
+        </tree>
+        <tree path="/python/scripts" title="Python 辅助脚本目录">
+            <tree path="/python/scripts/gen_parity_fixtures.py" title="生成 Go/Python 对齐测试夹具数据"/>
+        </tree>
+        <tree path="/python/tests" title="Python 测试目录">
+            <tree path="/python/tests/test_auth.py" title="认证测试：密码哈希、凭据存储与鉴权接口"/>
+            <tree path="/python/tests/test_chat_service.py" title="聊天服务测试"/>
+            <tree path="/python/tests/test_chat_service_deepseek.py" title="聊天服务 DeepSeek 集成测试"/>
+            <tree path="/python/tests/test_deepseek_credentials.py" title="凭据抓取测试：WebSocket 帧编解码、令牌解析与 Cookie 构造"/>
+            <tree path="/python/tests/test_deepseek_session_manager.py" title="DeepSeek 会话管理测试：链接存储、凭据存储与种子提示"/>
+            <tree path="/python/tests/test_deepseek_web_client.py" title="DeepSeek 网页客户端测试：PoW 求解、SSE 流解析与续写判断"/>
+            <tree path="/python/tests/test_responses_endpoint.py" title="Responses 接口端到端测试"/>
+            <tree path="/python/tests/test_responses_service.py" title="Responses 服务测试：响应 ID、请求解析与 SSE 渲染"/>
+            <tree path="/python/tests/test_storage_security.py" title="存储安全测试：会话 ID 校验与路径穿越防护"/>
+            <tree path="/python/tests/test_web_app.py" title="Web 应用测试：路由与请求处理"/>
+        </tree>
+    </tree>
+    <tree path="/scripts" title="开发辅助脚本目录">
+        <tree path="/scripts/diff_live_apis.py" title="接口对比脚本：逐个比对 Go 与 Python 的会话接口返回差异"/>
+        <tree path="/scripts/diff_session_writes.py" title="写入对比脚本：比对 Go 与 Python 的会话写入结果差异"/>
+    </tree>
+    <tree path="/tools" title="项目工具目录">
+        <tree path="/tools/kb_sync.py" title="知识库同步工具：扫描源码生成符号表、检测源码漂移、校验知识库断链"/>
+    </tree>
+    <tree path="/knowledge" title="项目知识库目录：代码定位索引，先查表再读码">
+        <tree path="/knowledge/INDEX.md" title="知识库第一入口：按任务/模块/文件/问题类型四张路由表定位代码"/>
+        <tree path="/knowledge/MODULES.md" title="模块边界：各模块职责、依赖方向与对外符号"/>
+        <tree path="/knowledge/API.md" title="HTTP 接口清单：路由、方法、处理函数与响应约定"/>
+        <tree path="/knowledge/CONFIG.md" title="配置说明：环境变量、数据目录、端口与数据格式标记"/>
+        <tree path="/knowledge/FLOWS.md" title="关键链路：启动、提问、补全、登录、同步、迁移的时序与设计理由"/>
+        <tree path="/knowledge/GLOSSARY.md" title="术语表：会话、主题文档、schema、续写、PoW 等专有名词"/>
+        <tree path="/knowledge/KB_DESIGN.md" title="知识库设计方案：分层结构、锚点写法、维护规则与已知边界"/>
+        <tree path="/knowledge/SYMBOLS.md" title="全量符号表（自动生成）：符号名到文件行号的映射，勿手工编辑"/>
+        <tree path="/knowledge/.kb-manifest.json" title="知识库清单（自动生成）：源文件哈希与文档依赖映射，勿手工编辑"/>
+    </tree>
+</trees>

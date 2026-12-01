@@ -31,6 +31,7 @@ ensure_windows_resources() {
 }
 
 ensure_windows_resources "cmd/note-ai"
+ensure_windows_resources "cmd/note-ai-migrate"
 
 build() {
   local goos="$1" goarch="$2" name="$3"
@@ -38,6 +39,12 @@ build() {
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
     go build -trimpath -ldflags "$LDFLAGS" \
     -o "${OUT_DIR}/${name}" ./cmd/note-ai
+
+  local migrate_name="${name/note-ai/note-ai-migrate}"
+  echo "building ${goos}/${goarch} -> ${OUT_DIR}/${migrate_name}"
+  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+    go build -trimpath -ldflags "$LDFLAGS" \
+    -o "${OUT_DIR}/${migrate_name}" ./cmd/note-ai-migrate
 }
 
 build darwin  arm64 "note-ai-darwin-arm64"
@@ -50,6 +57,7 @@ build linux   arm64 "note-ai-linux-arm64"
 package_macos_app() {
   local arch="$1"
   local source="${OUT_DIR}/note-ai-darwin-${arch}"
+  local migrate_source="${OUT_DIR}/note-ai-migrate-darwin-${arch}"
   local app_dir="${OUT_DIR}/${APP_NAME}.app"
 
   echo "packaging ${app_dir} (${arch})"
@@ -57,6 +65,11 @@ package_macos_app() {
   mkdir -p "${app_dir}/Contents/MacOS" "${app_dir}/Contents/Resources"
   cp "$source" "${app_dir}/Contents/MacOS/note-ai"
   chmod +x "${app_dir}/Contents/MacOS/note-ai"
+
+  if [ -f "$migrate_source" ]; then
+    cp "$migrate_source" "${app_dir}/Contents/Resources/note-ai-migrate"
+    chmod +x "${app_dir}/Contents/Resources/note-ai-migrate"
+  fi
 
   if [ -f ".env.example" ]; then
     cp ".env.example" "${app_dir}/Contents/Resources/.env"

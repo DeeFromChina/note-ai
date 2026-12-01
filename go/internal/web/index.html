@@ -63,31 +63,44 @@
         </div>
       </aside>
 
-      <main class="workspace">
+      <main class="workspace" id="workspace">
         <section class="chat-panel">
           <header class="panel-header">
             <h2 id="session-title">新的讨论主题</h2>
             <div class="header-actions">
               <a class="pill pill-update" id="update-pill" href="#" target="_blank" rel="noopener noreferrer" hidden></a>
               <button class="pill pill-button" id="header-logout-btn" type="button">退出登录</button>
+              <button class="panel-toggle" id="topic-expand-btn" type="button" aria-label="展开归纳文档" title="展开归纳文档" hidden>‹</button>
             </div>
           </header>
 
-          <div class="chat-stream" id="chat-stream"></div>
+          <div class="chat-body">
+            <div class="chat-main">
+              <div class="chat-stream" id="chat-stream"></div>
 
-          <form class="composer" id="composer-form">
-            <label class="composer-label" for="message-input">继续追问、拆解、深入一个主题</label>
-            <textarea id="message-input" placeholder="例如：请从用户群体、商业模式和竞争格局三个方向继续分析这个主题" rows="4"></textarea>
-            <div class="composer-actions">
-              <p id="status-text">等待提问</p>
-              <button id="send-button" type="submit" aria-label="发送" title="发送">↑</button>
+              <form class="composer" id="composer-form">
+                <label class="composer-label" for="message-input">继续追问、拆解、深入一个主题</label>
+                <textarea id="message-input" placeholder="例如：请从用户群体、商业模式和竞争格局三个方向继续分析这个主题" rows="4"></textarea>
+                <div class="composer-actions">
+                  <p id="status-text">等待提问</p>
+                  <button id="send-button" type="submit" aria-label="发送" title="发送">↑</button>
+                </div>
+              </form>
             </div>
-          </form>
+
+            <nav class="chat-nav" id="chat-nav" hidden aria-label="问题导航">
+              <div class="chat-nav-rail" id="chat-nav-rail"></div>
+              <div class="chat-nav-panel">
+                <div class="chat-nav-list" id="chat-nav-list"></div>
+              </div>
+            </nav>
+          </div>
         </section>
 
-        <aside class="topic-panel">
+        <aside class="topic-panel" id="topic-panel">
           <header class="panel-header topic-header">
             <h2>归纳文档</h2>
+            <button class="panel-toggle" id="topic-collapse-btn" type="button" aria-label="收起归纳文档" title="收起归纳文档">›</button>
           </header>
           <div class="topic-scroll">
             <section class="topic-card">

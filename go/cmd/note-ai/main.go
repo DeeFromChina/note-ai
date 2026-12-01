@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"noteai/internal/config"
+	"noteai/internal/dataformat"
 	"noteai/internal/version"
 	"noteai/internal/web"
 )
@@ -50,6 +51,10 @@ func main() {
 
 	if bundled {
 		redirectLog(settings.DataDir)
+	}
+
+	if err := ensureDataFormat(settings.DataDir); err != nil {
+		log.Fatalf("%v", err)
 	}
 
 	server, err := web.NewServer(settings)
@@ -88,6 +93,40 @@ func main() {
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)
 	fmt.Println("note-ai stopped")
+}
+
+func ensureDataFormat(dataDir string) error {
+	marker, ok := dataformat.Read(dataDir)
+	if ok && marker.Schema >= dataformat.CurrentSchema {
+		return nil
+	}
+
+	if dataformat.HasLegacySessions(dataDir) {
+		return fmt.Errorf(
+			"检测到 %s 的旧版会话数据（sessions 目录下的 .json 文件），当前版本已切换到新存储格式，需要先完成一次性迁移。\n"+
+				"请关闭本程序后执行：%s %s -data %q\n"+
+				"迁移会先转换并逐条校验，全部通过后才会归档原始文件；确认无误后可再执行 %s -purge 清理归档。",
+			dataformat.Describe(marker.Schema),
+			dataformat.ToolFor(marker.Schema), dataformat.LegacyToolVersion,
+			dataDir,
+			dataformat.ToolFor(marker.Schema),
+		)
+	}
+
+	if ok {
+		return fmt.Errorf(
+			"数据目录 %s 的格式版本为 %s，低于当前程序支持的 schema %d，请使用对应的迁移工具处理后启动。",
+			dataDir, dataformat.Describe(marker.Schema), dataformat.CurrentSchema,
+		)
+	}
+
+	if err := dataformat.Write(dataDir, dataformat.Marker{
+		Schema:    dataformat.CurrentSchema,
+		WrittenBy: "note-ai " + version.Current(),
+	}); err != nil {
+		return fmt.Errorf("初始化数据格式标记失败: %w", err)
+	}
+	return nil
 }
 
 func redirectLog(dataDir string) {
