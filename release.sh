@@ -18,8 +18,12 @@ usage() {
   cat <<'EOF'
 用法: ./release.sh [版本号] [选项]
 
-发布 Note AI 新版本到 GitHub。脚本会运行测试、同步 README 版本号、
-创建并推送 tag，由 GitHub Actions 构建安装包并发布 Release。
+发布 Note AI 新版本到 GitHub。脚本会运行测试、同步 README 版本号，
+在 release/<tag> 分支提交改动，创建 Pull Request 并以 squash 方式合并到
+main，然后在合并结果上打 tag 并推送，由 GitHub Actions 构建安装包。
+
+仓库启用了分支保护规则（protect-main），因此代码变更必须经 Pull Request
+合并；tag 受 protect-release-tags 保护，推送需要管理员权限。
 
 参数:
   版本号             可选，形如 0.2.0（不带 v 前缀）。省略时按 --bump 规则自增。
@@ -59,6 +63,8 @@ while [ $# -gt 0 ]; do
 done
 
 command -v git >/dev/null 2>&1 || die "未找到 git"
+command -v curl >/dev/null 2>&1 || die "未找到 curl（创建与合并 Pull Request 需要）"
+command -v python3 >/dev/null 2>&1 || die "未找到 python3（解析 GitHub API 响应需要）"
 
 GIT_NET_OPTS_STR=""
 GITHUB_CANDIDATE_IPS=(140.82.112.3 140.82.113.3 140.82.114.3 140.82.121.3 140.82.112.4)
@@ -69,6 +75,130 @@ git_net() {
   else
     git "$@"
   fi
+}
+
+API_BASE="https://api.github.com/repos/${REPO_SLUG}"
+API_CURL_CONFIG=""
+
+api_cleanup() {
+  if [ -n "$API_CURL_CONFIG" ] && [ -f "$API_CURL_CONFIG" ]; then
+    rm -f "$API_CURL_CONFIG"
+    API_CURL_CONFIG=""
+  fi
+}
+trap api_cleanup EXIT
+
+load_api_token() {
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    API_TOKEN="$GITHUB_TOKEN"
+    return 0
+  fi
+  if [ -n "${GH_TOKEN:-}" ]; then
+    API_TOKEN="$GH_TOKEN"
+    return 0
+  fi
+  local cred
+  cred="$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null || true)"
+  API_TOKEN="$(printf '%s\n' "$cred" | sed -n 's/^password=//p')"
+  [ -n "$API_TOKEN" ] || return 1
+  return 0
+}
+
+api_setup() {
+  if ! load_api_token; then
+    die "未找到 GitHub 凭据。请设置 GITHUB_TOKEN 环境变量，或先用 git 完成一次带凭据的推送"
+  fi
+  API_CURL_CONFIG="$(mktemp)"
+  chmod 600 "$API_CURL_CONFIG"
+  {
+    printf 'header = "Authorization: Bearer %s"\n' "$API_TOKEN"
+    printf 'header = "Accept: application/vnd.github+json"\n'
+    printf 'header = "X-GitHub-Api-Version: 2022-11-28"\n'
+    printf 'user-agent = "note-ai-release-script"\n'
+  } >"$API_CURL_CONFIG"
+}
+
+api() {
+  local method="$1" path="$2" body="${3:-}"
+  local url="${API_BASE}${path}"
+  local out
+  if [ -n "$body" ]; then
+    out="$(curl -sS -X "$method" -K "$API_CURL_CONFIG" -d "$body" "$url" 2>&1)"
+  else
+    out="$(curl -sS -X "$method" -K "$API_CURL_CONFIG" "$url" 2>&1)"
+  fi
+  printf '%s' "$out"
+}
+
+pr_find_open() {
+  local head="$1"
+  api GET "/pulls?state=open&head=${REPO_SLUG%%/*}:${head}" \
+    | python3 -c "
+import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if isinstance(d,list):
+    for p in d:
+        if p.get('head',{}).get('ref')=='${head}':
+            print(p['number']); break
+" 2>/dev/null || true
+}
+
+pr_create() {
+  local head="$1" title="$2" body="$3"
+  api POST "/pulls" "$(python3 -c "
+import json,sys
+print(json.dumps({'title':sys.argv[1],'head':sys.argv[2],'base':sys.argv[3],'body':sys.argv[4]}))
+" "$title" "$head" "$RELEASE_BRANCH" "$body")" \
+    | python3 -c "
+import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if isinstance(d,dict) and d.get('number'):
+    print(d['number'])
+elif isinstance(d,dict) and d.get('message'):
+    sys.stderr.write(d['message']+'\n')
+" 2>/dev/null || true
+}
+
+pr_merge_squash() {
+  local number="$1" title="$2"
+  api PUT "/pulls/${number}/merge" "$(python3 -c "
+import json,sys
+print(json.dumps({'merge_method':'squash','commit_title':sys.argv[1]}))
+" "$title")" \
+    | python3 -c "
+import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print('false'); sys.exit(0)
+print('true' if d.get('merged') else 'false')
+" 2>/dev/null || printf 'false'
+}
+
+wait_pr_mergeable() {
+  local number="$1" tries="${2:-10}" i state
+  for ((i=1; i<=tries; i++)); do
+    state="$(api GET "/pulls/${number}" | python3 -c "
+import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+print(d.get('mergeable_state','unknown'))
+" 2>/dev/null || true)"
+    case "$state" in
+      clean|unstable|has_hooks) return 0 ;;
+      dirty) return 1 ;;
+    esac
+    sleep 3
+  done
+  return 0
 }
 
 probe_resolve_ip() {
@@ -184,7 +314,17 @@ update_readme() {
 log "仓库: ${REPO_SLUG}  分支: ${RELEASE_BRANCH}  远端: ${REMOTE}"
 
 branch="$(git rev-parse --abbrev-ref HEAD)"
-[ "$branch" = "$RELEASE_BRANCH" ] || die "当前分支是 ${branch}，发布需要切到 ${RELEASE_BRANCH}"
+if [ "$branch" != "$RELEASE_BRANCH" ]; then
+  case "$branch" in
+    release/*)
+      log "当前在发布分支 ${branch}，切回 ${RELEASE_BRANCH} 后继续"
+      git checkout "$RELEASE_BRANCH"
+      ;;
+    *)
+      die "当前分支是 ${branch}，发布需要切到 ${RELEASE_BRANCH}"
+      ;;
+  esac
+fi
 
 if [ -n "$(git status --porcelain)" ]; then
   git status --short
@@ -252,13 +392,15 @@ else
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  log "演练模式: 不提交、不打 tag、不推送"
-  log "将会执行: 更新 README -> git commit -> git tag -a ${new_tag} -> git push ${REMOTE} ${RELEASE_BRANCH} -> git push ${REMOTE} ${new_tag}"
+  log "演练模式: 不提交、不打 tag、不推送、不创建 PR"
+  log "将会执行: 新建 release/${new_tag} -> 更新 README -> git commit"
+  log "           -> 推送 release/${new_tag} -> 创建 PR -> squash 合并到 ${RELEASE_BRANCH}"
+  log "           -> 同步本地 ${RELEASE_BRANCH} -> git tag -a ${new_tag} -> 推送 tag"
   exit 0
 fi
 
 if [ "$ASSUME_YES" -eq 0 ]; then
-  printf '[release] 确认发布 v%s 到 %s? [y/N] ' "$VERSION" "$REPO_SLUG"
+  printf '[release] 确认发布 v%s 到 %s（通过 Pull Request 合并）? [y/N] ' "$VERSION" "$REPO_SLUG"
   if ! read -r reply; then
     printf '\n'
     die "无法读取确认输入（非交互环境请加 -y 跳过确认）"
@@ -269,28 +411,66 @@ if [ "$ASSUME_YES" -eq 0 ]; then
   esac
 fi
 
+api_setup
+
+release_branch="release/${new_tag}"
+pr_title="chore(release): v${VERSION}"
+pr_body="发布 v${VERSION}。由 release.sh 自动创建。"
+
 if [ "$recover_mode" -eq 0 ]; then
+  log "创建发布分支 ${release_branch}"
+  git_net fetch "$REMOTE" "$RELEASE_BRANCH" >/dev/null 2>&1 || true
+  git checkout -B "$release_branch" "$RELEASE_BRANCH"
+
   update_readme "$VERSION"
   if [ -f README.md ]; then
     git add README.md
   fi
   if ! git diff --cached --quiet; then
-    git commit -m "chore(release): v${VERSION}"
+    git commit -m "$pr_title"
   else
     log "README.md 无变化，跳过提交"
   fi
 
+  log "推送发布分支 ${release_branch}"
+  git_net push -u "$REMOTE" "$release_branch"
+
+  pr_number="$(pr_find_open "$release_branch")"
+  if [ -z "$pr_number" ]; then
+    log "创建 Pull Request"
+    pr_number="$(pr_create "$release_branch" "$pr_title" "$pr_body")"
+  else
+    log "复用已存在的 Pull Request #${pr_number}"
+  fi
+  [ -n "$pr_number" ] || die "创建 Pull Request 失败，请检查凭据权限（需要 repo 权限）"
+  log "Pull Request: https://github.com/${REPO_SLUG}/pull/${pr_number}"
+
+  log "等待 PR 可合并"
+  wait_pr_mergeable "$pr_number" || die "PR 存在合并冲突，请手动解决后重试"
+
+  log "squash 合并 PR #${pr_number}"
+  merged="$(pr_merge_squash "$pr_number" "$pr_title")"
+  [ "$merged" = "true" ] || die "PR 合并失败（可能被分支保护规则阻止），请到 GitHub 页面检查"
+
+  log "切回 ${RELEASE_BRANCH} 并同步远端"
+  git checkout "$RELEASE_BRANCH"
+  git_net pull --ff-only "$REMOTE" "$RELEASE_BRANCH" \
+    || die "同步 ${RELEASE_BRANCH} 失败，请手动 git pull 后重试"
+
+  log "在合并后的提交上创建 tag"
   git tag -a "$new_tag" -m "Note AI v${VERSION}"
-  log "已创建 tag ${new_tag}"
 else
   log "续推模式: 复用已有 tag ${new_tag}"
 fi
 
-log "推送分支 ${RELEASE_BRANCH}"
-git_net push "$REMOTE" "$RELEASE_BRANCH"
 log "推送 tag ${new_tag}"
 if ! git_net push "$REMOTE" "$new_tag"; then
   die "tag 推送失败。网络恢复后重新执行 ./release.sh ${VERSION} 即可续推，无需重新打 tag"
+fi
+
+if [ "$recover_mode" -eq 0 ] && [ -n "${release_branch:-}" ]; then
+  log "清理本地发布分支 ${release_branch}"
+  git branch -D "$release_branch" >/dev/null 2>&1 || true
 fi
 
 log "发布已触发，GitHub Actions 正在构建安装包"
