@@ -15,6 +15,23 @@ fi
 APP_NAME="Note AI"
 BUNDLE_ID="com.noteai.app"
 
+ensure_windows_resources() {
+  local cmd_dir="$1"
+  [ -f "assets/NoteAI.ico" ] || return 0
+  local arch
+  for arch in amd64 arm64; do
+    local syso="${cmd_dir}/rsrc_windows_${arch}.syso"
+    if [ -f "$syso" ] && [ "$syso" -nt "assets/NoteAI.ico" ]; then
+      continue
+    fi
+    echo "embedding windows icon (${arch}) -> ${syso}"
+    go run github.com/akavel/rsrc@v0.10.2 -arch "$arch" \
+      -ico "assets/NoteAI.ico" -o "$syso"
+  done
+}
+
+ensure_windows_resources "cmd/note-ai"
+
 build() {
   local goos="$1" goarch="$2" name="$3"
   echo "building ${goos}/${goarch} -> ${OUT_DIR}/${name}"
@@ -45,6 +62,10 @@ package_macos_app() {
     cp ".env.example" "${app_dir}/Contents/Resources/.env"
   fi
 
+  if [ -f "assets/NoteAI.icns" ]; then
+    cp "assets/NoteAI.icns" "${app_dir}/Contents/Resources/NoteAI.icns"
+  fi
+
   cat > "${app_dir}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -58,6 +79,8 @@ package_macos_app() {
 	<string>${BUNDLE_ID}</string>
 	<key>CFBundleExecutable</key>
 	<string>note-ai</string>
+	<key>CFBundleIconFile</key>
+	<string>NoteAI</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
