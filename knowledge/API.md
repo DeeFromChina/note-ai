@@ -10,6 +10,7 @@ e# HTTP 接口清单（API）
 - 除公开路径外，所有 `/api/*` 都需要登录态。
 - 公开路径白名单：`/api/health`、`/api/auth/me`、`/api/auth/register`、`/api/auth/login`、`/api/auth/logout`、`/api/version`。
 - Responses 接口（`/v1/responses`、`/api/v1/responses`）走 Bearer 校验，不走 Cookie 登录态。
+- Responses 的 Bearer 密钥来自环境变量 `NOTE_AI_API_KEY`（`responsesAuthorized`），**留空即不校验**；该密钥与 `LLM_API_KEY` 无关。
 - 判定逻辑：`go/internal/web/server.go` 的 `isPublicPath` 与 `requireLogin`。
 
 ## 1. 基础
@@ -52,6 +53,35 @@ e# HTTP 接口清单（API）
 | POST | /api/v1/responses | 同上（带 `/api` 前缀的等价入口） | handleResponses |
 
 流式输出由 `streamResponses` 处理，SSE 渲染在 `RenderSSE`。
+
+`/api/chat` 响应由 `chatPayload` 组装，关键字段：
+
+| 字段 | 含义 |
+|---|---|
+| `answer` | 本轮回答正文 |
+| `topic_document` | 最新主题文档（含 `digested_seq` 游标） |
+| `topic_markdown` | 由主题文档渲染出的 Markdown |
+| `topic_degraded` | 本轮归纳是否未完全成功（部分块失败，已成功的块已落盘） |
+| `topic_error` | 归纳失败原因；`topic_degraded=false` 时为空 |
+
+## 4.5 稿件与排期
+
+`/api/article/` 为前缀路由，由 `handleArticle` 按后缀分发；`/api/articles` 由 `handleArticles` 处理。
+
+| 方法 | 路径 | 说明 | 处理符号 |
+|---|---|---|---|
+| GET | /api/articles | 当前用户全部稿件列表 | handleArticles |
+| POST | /api/articles | 生成稿件（`session_id`）；`mode=split` 时按 `title` 另起一篇 | handleArticles |
+| GET | /api/article/{id} | 稿件详情（含段落与改稿子会话） | handleArticle |
+| DELETE | /api/article/{id} | 删除稿件 | handleArticle |
+| POST | /api/article/{id}/segment | 更新指定段落正文（`index` / `md`） | handleArticle |
+| POST | /api/article/{id}/plan | 更新排期（`channel` / `at` / `status`） | handleArticle |
+| POST | /api/article/{id}/publish | 标记发布 | handleArticle |
+| POST | /api/article/{id}/regenerate | 依据当前归纳重新生成全文 | handleArticle |
+| POST | /api/article/{id}/revise | 改稿子会话（`scope` = full / segment，`index`，`instruction`） | handleArticle |
+| GET | /api/article/{id}/markdown | 导出 Markdown 正文 | handleArticle |
+
+稿件读写全部落在 `data/articles/`，与 `sessions/`、`topics/` 互不影响。
 
 ## 5. DeepSeek 账号与同步
 

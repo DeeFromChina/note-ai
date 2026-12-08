@@ -33,19 +33,30 @@ handleChat
      ├─ sessionStore.LoadTail          取最近 contextMessageWindow(40) 条消息
      ├─ topicStore.Load                读取已有主题文档
      ├─ 有 DeepSeek SessionManager?
-     │   ├─ 是 → manager.Ask(history, recap)    recap 为已有主题 Markdown
-     │   └─ 否 → llmClient.CreateChatCompletion(buildChatMessages)
+     │   ├─ 是 → manager.Ask(history, recap)    recap 为已有主题 Markdown（截断至 recapMaxChars）
+     │   └─ 否 → 直接返回 ErrNoDeepSeekCredentials，无任何付费 API 兜底
      ├─ sessionStore.Append            写入本轮 user/assistant 两条消息
-     ├─ topicUpdater.Update            依据窗口内对话刷新主题文档
-     │   └─ 失败 → buildFallbackDocument 降级，标记 TopicDegraded
+     ├─ chat.Service.digestSession     按 digested_seq 增量归纳主题文档
+     │   ├─ sessionStore.LoadRange     从 digested_seq 之后分批读（每批 DigestReadBatch=500 条）
+     │   ├─ topic.Updater.DigestIncremental
+     │   │   └─ splitDigestChunks      按 digestChunkChars(6000) 切块，对齐问答轮次
+     │   ├─ 每块成功后立即 topicStore.Save（断点续传）
+     │   ├─ afterSeq 取 document.DigestedSeq（未推进即停止，避免重复读同一批）
+     │   └─ 失败 → TopicDegraded=true，保留已成功的块，未成功的块下一轮重试
      └─ topicStore.Save                落盘 json + md
 ```
 
 设计要点：
 
 - **上下文窗口固定 40 条**（`contextMessageWindow`，定义在 `chat.go`）：太长会让模型迷失重点，太短会丢上下文。
+- **左侧回答只有一条路径**：固定走 DeepSeek 网页端接口（`deepseek.SessionManager.Ask`），**不存在付费 API 兜底**。凭证缺失时 `Ask` 直接返回 `ErrNoDeepSeekCredentials`，由 `writeChatError` 映射为 502，前端提示用户重新绑定账号。这与右侧主题归纳 / 文章改稿走付费 API 是两条硬隔离链路。
+- **主题归纳是增量分块的，不是全量重算**：`digested_seq` 是唯一检查点，只把该 seq 之后的对话喂给模型；已归纳过的内容不再重复发送，因此长会话不会因为 transcript 截断而丢历史。
+- **分块按 6000 字符预算切分并对齐问答轮次**：超长单条消息用滑窗重叠 400 字符切分（`digestChunkOverlap`），避免一句回答被硬切断后语义丢失。
+- **每块成功立即落盘**：`DigestIncremental` 的 `onProgress` 回调里调用 `topicStore.Save`，中途失败时已完成的块不会白算，下一轮从 `digested_seq` 继续。
+- **游标只在整条消息消化完才推进**：`digestChunk.Cursor` 由 `splitDigestChunks` 设定，超长单条消息拆成多片时只有最后一片带游标（其余为 0），避免"半条消息已推进游标 → 剩下半条永远读不到"的丢消息问题。
+- **分批循环以游标为准**：`digestSession` 每轮读完一批后把 `afterSeq` 更新为 `document.DigestedSeq`；若该值没前进说明这批一块都没消化，直接返回，避免死循环重复读同一批。
+- **归纳失败不再永久卡死**：旧实现失败后直接原样沿用旧文档，导致后续轮次永不重试。现在 `digestSession` 返回 `persisted` 标记，只要有任意一块成功落盘就保留该文档（失败块不推进 `digested_seq`，下一轮自动重试），只有一块都没成功时才用 `buildFallbackDocument` 兜底。
 - **主题更新与回答生成在同一次请求内完成**：保证主题文档永远与对话同步，不依赖后台任务。
-- **主题生成失败会降级**：`buildFallbackDocument` 生成兜底文档，同时返回 `TopicDegraded=true` 与 `TopicError`，避免整次提问因主题失败而失败。
 - **owner 隔离**：会话已有 owner 且与请求 owner 不一致时直接拒绝，防止跨账号读写。
 
 ## 3. DeepSeek 补全（含续写）

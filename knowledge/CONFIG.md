@@ -1,6 +1,6 @@
 # 配置项（CONFIG）
 
-<!-- kb-sources: go/build.sh, go/cmd/note-ai/main.go, go/internal/config/config.go, go/internal/dataformat/format.go -->
+<!-- kb-sources: go/build.sh, go/cmd/note-ai/main.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/llm/llm.go -->
 
 ## 环境变量
 
@@ -13,8 +13,11 @@
 | LLM_BASE_URL | https://api.openai.com/v1 | 兼容服务地址 |
 | LLM_MODEL | gpt-4o-mini | 模型名 |
 | LLM_TIMEOUT_SECONDS | 60 | 请求超时秒数 |
+| LLM_MAX_TOKENS | 空（按链路默认） | 单轮最大输出 tokens；留空时增量归纳 4096（`digestMaxTokens`）、同步导入全量归纳 1500（`summaryMaxTokens`）、改稿 1600（`rewriteMaxTokens`）。左侧对话走 DeepSeek 网页端，不受此值影响。输出被 `finish_reason=length` 截断时自动翻倍重试，最多 3 次、封顶 16384（见 `go/internal/llm/llm.go` 的 `maxTokensCeiling`） |
 | NOTE_AI_DATA_DIR | 见下方数据目录 | 数据目录，支持相对路径（相对项目根） |
 | NOTE_AI_SINGLE_USER | false | 单用户模式，跳过注册限制 |
+| NOTE_AI_API_KEY | 空 | `/v1/responses` 的 Bearer 校验密钥；**留空则不校验，任何人可调** |
+| NOTE_AI_CHROME_PATH | 空 | 浏览器登录 DeepSeek 时使用的 Chrome 可执行文件路径 |
 
 布尔值解析支持：`1/true/yes/on` 与 `0/false/no/off`。
 

@@ -35,7 +35,7 @@ python3 tools/kb_sync.py --verify    # 校验断链，必须为 0
 ## 应用图标
 
 - 生成脚本：`go/assets/icon/make_icon.py`，产物为 `go/assets/NoteAI.icns`（macOS）、`go/assets/NoteAI.ico`（Windows）与 `go/assets/NoteAI-1024.png`。
-- 设计沿用界面品牌标记：`#4d6bfe` 蓝色渐变圆角方块 + 白色字母 N（见 `app.css` 的 `.brand-mark`）。
+- 设计沿用界面品牌标记：`#4d6bfe` 蓝色渐变圆角方块 + 白色字母 N（见 `go/internal/web/assets/css/base.css` 的 `.brand-mark`）。
 - macOS：`build.sh` 把 `NoteAI.icns` 拷入 `Contents/Resources` 并在 `Info.plist` 写入 `CFBundleIconFile`。
 - Windows：`build.sh` 的 `ensure_windows_resources` 对 `cmd/note-ai` 与 `cmd/note-ai-migrate` 两个目录分别用 `github.com/akavel/rsrc@v0.10.2` 把 `NoteAI.ico` 编译成 `rsrc_windows_{amd64,arm64}.syso`，Go 编译 Windows 目标时自动链接该资源；`.ico` 比 `.syso` 新时会自动重新生成。
 - 修改图标后需重新构建并重新安装 App，然后 `touch "/Applications/Note AI.app"` 并重启 Finder/Dock 让系统刷新图标缓存。

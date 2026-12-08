@@ -15,9 +15,10 @@ import (
 )
 
 var (
-	ErrEmptySessionID = errors.New("session_id cannot be empty")
-	ErrEmptyQuestion  = errors.New("question cannot be empty")
-	ErrForeignOwner   = errors.New("session belongs to another user")
+	ErrEmptySessionID        = errors.New("session_id cannot be empty")
+	ErrEmptyQuestion         = errors.New("question cannot be empty")
+	ErrForeignOwner          = errors.New("session belongs to another user")
+	ErrNoDeepSeekCredentials = errors.New("尚未绑定 DeepSeek 账号，请先登录网页端并保存凭证后再提问")
 )
 
 type Result struct {
@@ -31,11 +32,13 @@ type Result struct {
 	TopicError        string
 }
 
-type ManagerProvider func() *deepseek.SessionManager
+type Answerer interface {
+	Ask(localSessionID, question string, history []model.ChatMessage, recap string) (deepseek.DeepSeekReply, error)
+}
+
+type ManagerProvider func() Answerer
 
 type Service struct {
-	settings     config.Settings
-	llmClient    llm.Client
 	manager      ManagerProvider
 	sessionStore *store.SessionStore
 	topicStore   *store.TopicStore
@@ -44,28 +47,37 @@ type Service struct {
 
 func NewService(settings config.Settings, llmClient llm.Client, manager ManagerProvider, sessionStore *store.SessionStore, topicStore *store.TopicStore) *Service {
 	if llmClient == nil {
-		if strings.TrimSpace(settings.APIKey) != "" {
-			llmClient = llm.NewOpenAICompatibleClient(llm.OpenAIConfig{
-				APIKey:         settings.APIKey,
-				BaseURL:        settings.BaseURL,
-				Model:          settings.Model,
-				TimeoutSeconds: settings.TimeoutSeconds,
-			})
-		} else {
-			llmClient = llm.NewDemoClient()
-		}
+		llmClient = DefaultClient(settings)
 	}
+	updater := topic.NewUpdater(llmClient)
+	updater.SetMaxTokens(settings.MaxTokens)
 	return &Service{
-		settings:     settings,
-		llmClient:    llmClient,
 		manager:      manager,
 		sessionStore: sessionStore,
 		topicStore:   topicStore,
-		topicUpdater: topic.NewUpdater(llmClient),
+		topicUpdater: updater,
 	}
 }
 
+func DefaultClient(settings config.Settings) llm.Client {
+	if strings.TrimSpace(settings.APIKey) != "" {
+		return llm.NewOpenAICompatibleClient(llm.OpenAIConfig{
+			APIKey:         settings.APIKey,
+			BaseURL:        settings.BaseURL,
+			Model:          settings.Model,
+			TimeoutSeconds: settings.TimeoutSeconds,
+			MaxTokens:      settings.MaxTokens,
+		})
+	}
+	return llm.NewDemoClient()
+}
+
 const contextMessageWindow = 40
+
+const (
+	recapMaxChars       = 2500
+	systemPromptMaxRune = 3000
+)
 
 func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -85,25 +97,20 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 	history := s.sessionStore.LoadTail(sessionID, contextMessageWindow)
 	existingDocument, _ := s.topicStore.Load(owner, sessionID)
 
-	var answer string
 	manager := s.manager()
-	if manager != nil {
-		recap := ""
-		if existingDocument != nil {
-			recap = store.RenderTopicMarkdown(*existingDocument)
-		}
-		reply, err := manager.Ask(sessionID, question, history, recap)
-		if err != nil {
-			return Result{}, err
-		}
-		answer = reply.Text
-	} else {
-		response, err := s.llmClient.CreateChatCompletion(s.buildChatMessages(history, question, existingDocument), 0.5)
-		if err != nil {
-			return Result{}, err
-		}
-		answer = response
+	if manager == nil {
+		return Result{}, ErrNoDeepSeekCredentials
 	}
+
+	recap := ""
+	if existingDocument != nil {
+		recap = truncateRunes(store.RenderTopicMarkdown(*existingDocument), recapMaxChars)
+	}
+	reply, err := manager.Ask(sessionID, question, history, recap)
+	if err != nil {
+		return Result{}, err
+	}
+	answer := reply.Text
 
 	appended := []model.ChatMessage{model.NewChatMessage("user", question), model.NewChatMessage("assistant", answer)}
 
@@ -122,11 +129,17 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 
 	topicDegraded := false
 	topicError := ""
-	topicDocument, updateErr := s.topicUpdater.Update(windowMessages, question, answer, existingDocument)
+	turns := 0
+	if meta, ok := s.sessionStore.Meta(sessionID); ok {
+		turns = meta.AssistantTurns
+	}
+	topicDocument, persisted, updateErr := s.digestSession(owner, sessionID, existingDocument, turns)
 	if updateErr != nil {
-		topicDocument = s.buildFallbackDocument(sessionID, existingDocument, windowMessages, question)
 		topicDegraded = true
 		topicError = updateErr.Error()
+		if !persisted {
+			topicDocument = s.buildFallbackDocument(sessionID, existingDocument, windowMessages, question)
+		}
 	}
 
 	topicJSONPath, topicMarkdownPath, err := s.topicStore.Save(owner, sessionID, topicDocument)
@@ -144,6 +157,53 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 		TopicDegraded:     topicDegraded,
 		TopicError:        topicError,
 	}, nil
+}
+
+func (s *Service) digestSession(owner, sessionID string, existing *model.TopicDocument, turns int) (model.TopicDocument, bool, error) {
+	document := model.TopicDocument{
+		Outline:         []model.OutlineNode{},
+		KeyPoints:       []string{},
+		DiscussedPoints: []string{},
+		OpenQuestions:   []string{},
+		NextSteps:       []string{},
+	}
+	afterSeq := int64(0)
+	if existing != nil {
+		document = *existing
+		if document.Outline == nil {
+			document.Outline = []model.OutlineNode{}
+		}
+		afterSeq = document.DigestedSeq
+	}
+	persisted := false
+	for {
+		records, err := s.sessionStore.LoadRange(sessionID, afterSeq, topic.DigestReadBatch)
+		if err != nil {
+			return document, persisted, err
+		}
+		if len(records) == 0 {
+			return document, persisted, nil
+		}
+		messages := make([]topic.DigestMessage, 0, len(records))
+		for _, record := range records {
+			messages = append(messages, topic.DigestMessage{Seq: record.Seq, Role: record.Role, Content: record.Content})
+		}
+		document, err = s.topicUpdater.DigestIncremental(messages, &document, turns, func(updated model.TopicDocument) {
+			if _, _, saveErr := s.topicStore.Save(owner, sessionID, updated); saveErr == nil {
+				persisted = true
+			}
+		})
+		if err != nil {
+			return document, persisted, err
+		}
+		if document.DigestedSeq <= afterSeq {
+			return document, persisted, nil
+		}
+		afterSeq = document.DigestedSeq
+		if len(records) < topic.DigestReadBatch {
+			return document, persisted, nil
+		}
+	}
 }
 
 func (s *Service) buildFallbackDocument(sessionID string, existing *model.TopicDocument, messages []model.ChatMessage, question string) model.TopicDocument {
@@ -181,16 +241,6 @@ func (s *Service) buildFallbackDocument(sessionID string, existing *model.TopicD
 	}
 }
 
-func (s *Service) buildChatMessages(history []model.ChatMessage, question string, existing *model.TopicDocument) []llm.Message {
-	messages := make([]llm.Message, 0, len(history)+2)
-	messages = append(messages, llm.Message{Role: "system", Content: buildSystemPrompt(existing)})
-	for _, item := range history {
-		messages = append(messages, llm.Message{Role: item.Role, Content: item.Content})
-	}
-	messages = append(messages, llm.Message{Role: "user", Content: question})
-	return messages
-}
-
 func (s *Service) TopicMarkdown(owner, sessionID string) (string, error) {
 	document, err := s.topicStore.Load(owner, sessionID)
 	if err != nil {
@@ -217,7 +267,7 @@ func (s *Service) ReadTopicMarkdown(owner, sessionID string) (string, error) {
 func buildSystemPrompt(existing *model.TopicDocument) string {
 	summary := "暂无主题文档。"
 	if existing != nil {
-		summary = store.RenderTopicMarkdown(*existing)
+		summary = truncateRunes(store.RenderTopicMarkdown(*existing), systemPromptMaxRune)
 	}
 	return strings.TrimSpace(fmt.Sprintf(`
 你是一个持续讨论型助手。

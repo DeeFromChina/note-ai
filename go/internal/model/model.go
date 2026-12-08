@@ -27,6 +27,9 @@ type OutlineNode struct {
 	Summary  string        `json:"summary"`
 	Status   string        `json:"status"`
 	Children []OutlineNode `json:"children"`
+	Source   string        `json:"source,omitempty"`
+	Hits     int           `json:"hits,omitempty"`
+	Misses   int           `json:"misses,omitempty"`
 }
 
 type TopicDocument struct {
@@ -39,6 +42,39 @@ type TopicDocument struct {
 	NextSteps       []string      `json:"next_steps"`
 	UpdatedAt       string        `json:"updated_at"`
 	Turns           int           `json:"turns"`
+	DigestedSeq     int64         `json:"digested_seq"`
+}
+
+type ArticleSegment struct {
+	Origin  string `json:"origin"`
+	MD      string `json:"md"`
+	Intent  string `json:"intent"`
+	Comment string `json:"comment"`
+	Advice  string `json:"advice"`
+}
+
+type ArticleSubMessage struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+type ArticlePlan struct {
+	Channel string `json:"channel"`
+	At      string `json:"at"`
+	Status  string `json:"status"`
+}
+
+type Article struct {
+	ID              string              `json:"id"`
+	Title           string              `json:"title"`
+	SourceSessionID string              `json:"source_session_id"`
+	SourceLabel     string              `json:"source_label"`
+	Status          string              `json:"status"`
+	Written         int                 `json:"written"`
+	Segments        []ArticleSegment    `json:"segments"`
+	SubChat         []ArticleSubMessage `json:"sub_chat"`
+	Plan            *ArticlePlan        `json:"plan,omitempty"`
+	UpdatedAt       string              `json:"updated_at"`
 }
 
 type SessionRecord struct {

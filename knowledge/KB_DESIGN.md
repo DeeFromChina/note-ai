@@ -1,6 +1,6 @@
 # 项目知识库（KB）设计方案
 
-<!-- kb-sources: go/build.sh, go/internal/config/config.go, go/pow-solver/build.sh, release.sh, tools/kb_sync.py -->
+<!-- kb-sources: go/build.sh, go/internal/config/config.go, go/pow-solver/build.sh, python/scripts/gen_parity_fixtures.py, release.sh, tools/kb_sync.py -->
 
 > 状态：已落地。知识库位于仓库根 `knowledge/`，配套脚本 `tools/kb_sync.py`。
 
@@ -75,7 +75,7 @@ Go 导出符号名首字母大写（如 `SolvePow`），小写为包内私有（
 
 关键设计：**声明由脚本生成，不是手写**。
 
-- 早期版本要求人工维护 `kb-sources` 注释，结果 INDEX 只声明 15 个文件、正文却引用了 103 个，GLOSSARY 与 KB_DESIGN 完全没有声明。
+- 早期版本要求人工维护 `kb-sources` 注释，结果 INDEX 只声明 15 个文件、正文却引用了上百个，GLOSSARY 与 KB_DESIGN 完全没有声明。
 - 后果是 `--check` 报告"受影响文档"时严重漏报：改了 `config.go` 只提示 1 份文档，实际 3 份文档的描述需要复核。
 - 现在改为从正文推导，改任何源文件都能准确列出所有需要复核的文档。
 
@@ -83,11 +83,13 @@ Go 导出符号名首字母大写（如 `SolvePow`），小写为包内私有（
 
 - 想让某份文档被纳入关联，**在正文里写出源文件路径**即可（如 `go/internal/config/config.go`），无需手写注释。
 - 注释只用于「正文不出现路径但确实相关」的补充声明。
-- 生成物 `SYMBOLS.md` 不参与依赖推导，避免 103 个文件全挂到它名下产生噪声。
+- 生成物 `SYMBOLS.md` 不参与依赖推导，避免全部源文件都挂到它名下产生噪声。
 
 ## 7. 扫描范围
 
-脚本扫描：`go/cmd`、`go/internal`、`go/pow-solver`、`python/note_ai`、`python/tests`、`scripts`、`tools`，外加 `release.sh`、`go/build.sh`、`go/pow-solver/build.sh`。
+脚本扫描目录：`go/cmd`、`go/internal`、`go/pow-solver`、`python/note_ai`、`python/tests`、`scripts`、`tools`、`docs`；另按单文件补充 `release.sh`、`go/build.sh`、`go/pow-solver/build.sh`、`go/internal/web/assets/js/*.js`、`go/internal/web/assets/css/*.css`、`python/scripts/gen_parity_fixtures.py`（这些文件位于被 `assets` 跳过的目录内，需在 `SCAN_FILES` 中显式列出）。
+
+文档关联范围：`knowledge/*.md` 与 `docs/` 下的 Markdown 与原型文件，当前共 128 个源文件、10 份被检查文档。
 
 跳过：`__pycache__`、`.venv`、`node_modules`、`dist`、`build`、`testdata`、`assets` 等。
 

@@ -4,7 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Note AI</title>
-    <link rel="stylesheet" href="/assets/app.css" />
+    <link rel="stylesheet" href="/assets/css/base.css" />
+    <link rel="stylesheet" href="/assets/css/layout.css" />
+    <link rel="stylesheet" href="/assets/css/article.css" />
+    <link rel="stylesheet" href="/assets/css/sidebar.css" />
+    <link rel="stylesheet" href="/assets/css/chat.css" />
+    <link rel="stylesheet" href="/assets/css/topic.css" />
+    <link rel="stylesheet" href="/assets/css/responsive.css" />
   </head>
   <body>
     <div class="auth-shell" id="auth-shell" hidden>
@@ -43,13 +49,23 @@
 
     <div class="page-shell" id="app-shell" hidden>
       <aside class="sidebar">
-        <div class="brand">
+        <button class="brand brand-button" id="brand-home" type="button" aria-label="回到欢迎页" title="回到欢迎页">
           <div class="brand-mark">N</div>
           <div>
             <h1>Note AI</h1>
             <p>持续对话，自动沉淀主题文档</p>
           </div>
-        </div>
+        </button>
+        <nav class="side-nav" id="side-nav" aria-label="视图切换">
+          <button class="side-nav-item active" type="button" data-view="talk">
+            <span>会话</span>
+            <span class="side-nav-count" id="nav-talk-count"></span>
+          </button>
+          <button class="side-nav-item" type="button" data-view="works">
+            <span>稿件与计划</span>
+            <span class="side-nav-count" id="nav-work-count"></span>
+          </button>
+        </nav>
         <button class="new-session" id="new-session-btn" type="button">新建主题</button>
         <div class="session-list" id="session-list"></div>
         <div class="sidebar-account">
@@ -63,6 +79,7 @@
         </div>
       </aside>
 
+      <div class="main-stack">
       <main class="workspace" id="workspace">
         <section class="chat-panel">
           <header class="panel-header">
@@ -100,7 +117,11 @@
         <aside class="topic-panel" id="topic-panel">
           <header class="panel-header topic-header">
             <h2>归纳文档</h2>
-            <button class="panel-toggle" id="topic-collapse-btn" type="button" aria-label="收起归纳文档" title="收起归纳文档">›</button>
+            <div class="header-actions">
+              <button class="pill pill-button" id="llm-config-btn" type="button">模型配置</button>
+              <button class="pill pill-button" id="generate-article-btn" type="button">生成文章</button>
+              <button class="panel-toggle" id="topic-collapse-btn" type="button" aria-label="收起归纳文档" title="收起归纳文档">›</button>
+            </div>
           </header>
           <div class="topic-scroll">
             <section class="topic-card">
@@ -135,6 +156,64 @@
           </div>
         </aside>
       </main>
+
+      <section class="works-view" id="works-view" hidden>
+        <header class="panel-header">
+          <h2>稿件与计划</h2>
+          <div class="header-actions">
+            <div class="seg-filter" id="work-filter">
+              <button class="seg-btn active" type="button" data-filter="all">全部</button>
+              <button class="seg-btn" type="button" data-filter="draft">草稿</button>
+              <button class="seg-btn" type="button" data-filter="planned">已排期</button>
+              <button class="seg-btn" type="button" data-filter="published">已发布</button>
+            </div>
+          </div>
+        </header>
+        <div class="works-scroll">
+          <div class="pane-inner">
+            <div class="plan-summary" id="work-summary"></div>
+            <div class="work-list" id="work-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="article-view" id="article-view" hidden>
+        <div class="split">
+          <div class="col">
+            <header class="panel-header">
+              <button class="pill pill-button" id="article-back" type="button">‹ 返回</button>
+              <h2 id="article-title">—</h2>
+              <div class="header-actions">
+                <span class="chip chip-soft" id="article-source-chip"></span>
+                <button class="pill pill-button" id="article-copy" type="button">复制 Markdown</button>
+                <button class="pill pill-button" id="article-to-plan" type="button">加入计划</button>
+                <button class="pill pill-update" id="article-edit" type="button">编辑</button>
+              </div>
+            </header>
+            <div class="article-scroll">
+              <div class="pane-inner">
+                <div class="article-body" id="article-body"></div>
+              </div>
+            </div>
+            <div class="sub-chat" id="sub-chat" hidden>
+              <div class="sub-scroll" id="sub-scroll"></div>
+              <div class="scope-hint" id="scope-hint"></div>
+              <div class="sub-compose">
+                <input id="sub-input" placeholder="说说想怎么改，比如「总价写具体一点」" />
+                <label class="scope-toggle" id="scope-toggle"><input type="checkbox" id="scope-all" />改全文</label>
+                <button id="sub-send" type="button">发送</button>
+              </div>
+            </div>
+          </div>
+          <aside class="rail">
+            <header class="panel-header">
+              <h2 id="article-rail-title">段落批注</h2>
+            </header>
+            <div class="rail-body" id="article-rail"></div>
+          </aside>
+        </div>
+      </section>
+      </div>
     </div>
 
     <template id="guide-template">
@@ -248,6 +327,61 @@
       </section>
     </div>
 
+    <div class="modal-backdrop" id="llm-config-modal" hidden>
+      <section class="modal-card">
+        <header class="modal-header">
+          <h3>模型配置</h3>
+          <button class="modal-close" id="llm-config-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="modal-hint" id="llm-config-status">正在读取配置...</p>
+        <label class="auth-label" for="llm-config-key">API Key</label>
+        <input class="auth-input" id="llm-config-key" type="password" autocomplete="off" placeholder="sk-..." />
+        <label class="auth-label" for="llm-config-base">Base URL</label>
+        <input class="auth-input" id="llm-config-base" type="text" autocomplete="off" placeholder="https://api.openai.com/v1" />
+        <label class="auth-label" for="llm-config-model">模型</label>
+        <div class="model-picker">
+          <select class="auth-input" id="llm-config-model">
+            <option value="">请先填写 Base URL，然后点击右侧「获取模型」</option>
+          </select>
+          <button class="pill pill-button" id="llm-config-fetch-models" type="button">获取模型</button>
+        </div>
+        <p class="modal-hint" id="llm-config-model-hint"></p>
+        <div class="llm-tuning-row">
+          <div>
+            <label class="auth-label" for="llm-config-timeout">超时（秒）</label>
+            <input class="auth-input" id="llm-config-timeout" type="number" min="1" step="1" placeholder="60" />
+          </div>
+          <div>
+            <label class="auth-label" for="llm-config-max-tokens">单轮最大输出 tokens</label>
+            <input class="auth-input" id="llm-config-max-tokens" type="number" min="1" step="1" placeholder="1200" />
+          </div>
+        </div>
+        <p class="modal-hint" id="llm-config-tuning-hint">输出上限越小响应越快；若经常被截断，可适当调大。</p>
+        <p class="auth-error" id="llm-config-error"></p>
+        <div class="modal-actions">
+          <button class="modal-secondary" id="llm-config-clear" type="button">清除配置</button>
+          <button class="modal-primary" id="llm-config-save" type="button">保存配置</button>
+        </div>
+        <p class="modal-hint" id="llm-config-tip">保存后立即生效，右侧归纳与改稿会改用你配置的模型。</p>
+      </section>
+    </div>
+
+    <div class="modal-backdrop" id="confirm-modal" hidden>
+      <section class="modal-card">
+        <header class="modal-header">
+          <h3 id="confirm-title">确认</h3>
+          <button class="modal-close" id="confirm-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <p class="modal-hint" id="confirm-text"></p>
+        <div class="modal-actions">
+          <button class="modal-secondary" id="confirm-cancel" type="button">取消</button>
+          <button class="modal-primary" id="confirm-ok" type="button">确认</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
     <template id="message-template">
       <article class="message">
         <div class="message-role"></div>
@@ -263,6 +397,12 @@
       </article>
     </template>
 
-    <script src="/assets/app.js"></script>
+    <script src="/assets/js/state.js"></script>
+    <script src="/assets/js/core.js"></script>
+    <script src="/assets/js/sessions.js"></script>
+    <script src="/assets/js/chat.js"></script>
+    <script src="/assets/js/deepseek.js"></script>
+    <script src="/assets/js/articles.js"></script>
+    <script src="/assets/js/main.js"></script>
   </body>
 </html>

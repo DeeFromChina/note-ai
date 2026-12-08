@@ -39,7 +39,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.chatService.Ask(sessionID, message, user)
+	result, err := s.llmChat().Ask(sessionID, message, user)
 	if err != nil {
 		s.writeChatError(w, err)
 		return
@@ -56,6 +56,8 @@ func (s *Server) writeChatError(w http.ResponseWriter, err error) {
 			status = http.StatusUnauthorized
 		}
 		writeJSON(w, status, map[string]any{"error": webErr.Error()})
+	case errors.Is(err, chat.ErrNoDeepSeekCredentials):
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
 	case errors.Is(err, chat.ErrForeignOwner):
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
 	case errors.Is(err, chat.ErrEmptySessionID), errors.Is(err, chat.ErrEmptyQuestion):

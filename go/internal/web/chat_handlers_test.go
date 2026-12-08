@@ -5,7 +5,22 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"noteai/internal/deepseek"
+	"noteai/internal/model"
 )
+
+type stubAnswerer struct {
+	reply string
+}
+
+func newStubAnswerer() stubAnswerer {
+	return stubAnswerer{reply: "可以，我们可以继续从场景、风险和下一步建议这几个方向深入。"}
+}
+
+func (s stubAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string) (deepseek.DeepSeekReply, error) {
+	return deepseek.DeepSeekReply{Text: s.reply}, nil
+}
 
 func TestChatEndpointRejectsEmptyMessage(t *testing.T) {
 	server := newTestServer(t)
@@ -99,6 +114,24 @@ func TestChatEndpointGeneratesSessionIDWhenMissing(t *testing.T) {
 	sessionID, _ := payload["session_id"].(string)
 	if !strings.HasPrefix(sessionID, "session-") {
 		t.Errorf("generated session id should start with 'session-', got %q", sessionID)
+	}
+}
+
+func TestChatEndpointWithoutDeepSeekCredentialsFails(t *testing.T) {
+	server := newTestServer(t)
+	server.settings.SingleUser = true
+	server.chatAnswerer = nil
+
+	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat",
+		`{"session_id":"session-no-cred","message":"随便聊聊"}`)
+	if status != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", status)
+	}
+	if payload["error"] != "尚未绑定 DeepSeek 账号，请先登录网页端并保存凭证后再提问" {
+		t.Fatalf("unexpected error: %v", payload["error"])
+	}
+	if len(server.sessionStore.Load("session-no-cred")) != 0 {
+		t.Fatal("failed ask should not persist messages")
 	}
 }
 

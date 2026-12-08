@@ -1,6 +1,6 @@
 # 模块边界（MODULES）
 
-<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/updater.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/server.go, python/note_ai/web_app.py, release.sh -->
+<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/updater.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/assets/css/article.css, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/articles.js, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/server.go, python/note_ai/web_app.py, release.sh -->
 
 > 每个模块一行：**职责边界 / 依赖方向 / 对外符号**。设计理由与调用时序见 FLOWS.md。
 
@@ -43,13 +43,32 @@
 | jobs.go | 登录 / 同步后台任务状态 |
 | embed.go | `go:embed` 内嵌 index.html 与 assets |
 
+前端资源分工（`assets/` 由 `embed.go` 的 `all:assets` 整体内嵌，`index.html` 按顺序引入）：
+
+| 文件 | 负责 |
+|---|---|
+| go/internal/web/assets/js/state.js | 全局状态 `state` 与 DOM 元素缓存 `elements` |
+| go/internal/web/assets/js/core.js | `boot` / `resolveSession` / 认证 / `apiFetch` / `onSubmit` 等基础逻辑 |
+| go/internal/web/assets/js/sessions.js | 会话列表、时间分组、分页加载、会话菜单 |
+| go/internal/web/assets/js/chat.js | 消息渲染、Markdown、问答导航、主题面板、会话增删改 |
+| go/internal/web/assets/js/deepseek.js | DeepSeek 账号与登录、凭据、同步任务、LLM 配置 |
+| go/internal/web/assets/js/articles.js | 稿件工作台、文章生成拆分、段落批注、排期发布 |
+| go/internal/web/assets/js/main.js | 仅调用 `boot()`，必须最后加载 |
+| go/internal/web/assets/css/base.css | 变量、重置、滚动条、品牌标记 |
+| go/internal/web/assets/css/layout.css | 页面骨架、侧边导航、稿件列表与表单 |
+| go/internal/web/assets/css/article.css | 文章视图、改稿子会话、批注、模态框基础 |
+| go/internal/web/assets/css/sidebar.css | 侧边栏、账号菜单、会话项、聊天/主题面板骨架 |
+| go/internal/web/assets/css/chat.css | 引导卡片、消息气泡、Markdown 渲染、输入区 |
+| go/internal/web/assets/css/topic.css | 主题面板、大纲树、模态框与表单按钮 |
+| go/internal/web/assets/css/responsive.css | 响应式断点 |
+
 ## 4. chat（go/internal/chat）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 编排一次提问：读取历史、裁剪上下文窗口、构造系统提示、调用 LLM、联动主题文档 |
+| 职责 | 编排一次提问：读取历史、裁剪上下文窗口、构造系统提示、调用 LLM、按 `digested_seq` 增量分块归纳主题文档 |
 | 依赖 | llm、store、topic、model |
-| 对外符号 | `Service`、`Service.Ask`、`Service.TopicMarkdown` |
+| 对外符号 | `Service`、`Service.Ask`、`Service.digestSession`、`Service.buildFallbackDocument`、`Service.TopicMarkdown` |
 | 边界 | 不关心 HTTP，不关心具体 LLM 实现（通过 `llm.Client` 接口） |
 
 关键常量：`contextMessageWindow = 40`（上下文窗口只取最近 40 条消息）。
@@ -91,27 +110,39 @@
 
 | 项 | 内容 |
 |---|---|
-| 职责 | LLM 客户端抽象：`Client` 接口 + OpenAI 兼容实现 + 离线 Demo 实现 |
+| 职责 | LLM 客户端抽象：`Client` 接口 + OpenAI 兼容实现 + 离线 Demo 实现；输出被 `finish_reason=length` 截断时自动翻倍 `max_tokens` 重试 |
 | 依赖 | 无（最底层） |
-| 对外符号 | `Client`、`OpenAICompatibleClient`、`DemoClient`、`Message` |
-| 边界 | 不感知业务；`DemoClient` 用于无网络/无 key 时的本地演示 |
+| 对外符号 | `Client`、`OpenAICompatibleClient`、`DemoClient`、`Message`、`Options`、`nextMaxTokens` |
+| 边界 | 不感知业务；`DemoClient` 用于无网络/无 key 时的本地演示；重试上限 3 次、`max_tokens` 封顶 `maxTokensCeiling`(16384) |
 
 ## 8. store（go/internal/store）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 会话与主题文档的持久化：分片读写、分页、缓存、按所有者隔离、路径安全校验 |
+| 职责 | 会话与主题文档的持久化：分片读写、分页、按 seq 范围增量读取、缓存、按所有者隔离、路径安全校验 |
 | 依赖 | model、dataformat |
-| 对外符号 | `SessionStore`、`TopicStore`、`ValidateSessionID`、`RenderTopicMarkdown` |
+| 对外符号 | `SessionStore`、`SessionStore.LoadRange`、`SessionStore.LastSeq`、`TopicStore`、`ArticleStore`、`ValidateSessionID`、`RenderTopicMarkdown` |
 | 边界 | 只管"存与取"，不关心数据语义；所有磁盘路径经 `ValidateSessionID` 校验防穿越 |
+
+文件分工：
+
+| 文件 | 负责 |
+|---|---|
+| session_store.go | 会话元数据、分页、追加、标题/置顶/删除等对外 API |
+| session_segment.go | 分片读写、索引重建、JSON 行编解码等底层 IO |
+| topic_store.go | 主题文档读写 |
+| article_store.go | 稿件文件读写 |
+| llm_config_store.go | LLM 模型配置持久化 |
+| notify_store.go | 通知记录 |
+| timeutil.go | 时间解析与格式化工具 |
 
 ## 9. topic（go/internal/topic）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 依据对话增量生成/刷新主题文档：大纲合并、建议引擎、提示词构造 |
-| 依赖 | llm、model |
-| 对外符号 | `Updater`、`SuggestionEngine`、`mergeOutlineNodes`、`buildSummaryPrompt` |
+| 职责 | 依据对话增量生成/刷新主题文档：增量分块归纳、大纲合并、建议引擎、提示词构造 |
+| 依赖 | llm、model、store |
+| 对外符号 | `Updater`、`SuggestionEngine`、`mergeOutlineNodes`、`buildSummaryPrompt`、`buildDigestPrompt`、`DigestIncremental`、`DigestReadBatch` |
 | 边界 | 只产出 `model.TopicDocument`，落盘由 store 负责 |
 
 文件分工：
@@ -120,8 +151,25 @@
 |---|---|
 | outline.go | 大纲合并算法、建议引擎 |
 | concepts.go | 概念词典与展示顺序（领域业务数据，与算法分离） |
-| prompt.go | 摘要 / 精炼提示词构造 |
-| updater.go | 依据对话增量驱动主题文档刷新 |
+| prompt.go | 摘要 / 精炼 / 增量归纳提示词构造 |
+| updater.go | 全量归纳 `Update`，以及 token 预算等共用辅助 |
+| digest.go | 增量分块归纳：`DigestIncremental`、`splitDigestChunks`、`mergeDigestDocument` |
+
+## 9.5 article（go/internal/article）
+
+| 项 | 内容 |
+|---|---|
+| 职责 | 稿件工作台业务层：从会话归纳生成文章、单会话多稿件拆分、段落正文更新、排期状态流转、改稿子会话、Markdown 导出 |
+| 依赖 | llm、model、store |
+| 对外符号 | `Service`、`NewService`、`Service.Generate`、`Service.Split`、`Service.Regenerate`、`Service.UpdateSegment`、`Service.UpdatePlan`、`Service.Revise`、`Service.Markdown` |
+| 边界 | 只读写 `data/articles/` 下的稿件文件，**不改动** `sessions/` 与 `topics/`；改稿子会话存于稿件自身 `SubChat`，与源会话隔离 |
+
+文件分工：
+
+| 文件 | 负责 |
+|---|---|
+| article.go | 归纳映射、段落构建、生成/拆分/重新生成、段落与排期更新、改稿、Markdown 导出 |
+| article_test.go | 纯函数测试：状态映射、去重、兜底段落、Markdown 导出 |
 
 ## 10. dataformat（go/internal/dataformat）
 
@@ -129,12 +177,12 @@
 |---|---|
 | 职责 | 数据格式版本标记：读写 `.data-version.json`、检测旧格式、给出迁移提示；并集中定义数据目录的磁盘布局名 |
 | 依赖 | 无 |
-| 对外符号 | `CurrentSchema`、`Read`、`Write`、`EnsureCurrent`、`HasLegacySessions`、`SessionsDir`、`TopicsDir` |
+| 对外符号 | `CurrentSchema`、`Read`、`Write`、`EnsureCurrent`、`HasLegacySessions`、`SessionsDir`、`TopicsDir`、`ArticlesDir` |
 | 边界 | 只判断"能不能启动"，不做实际迁移（迁移在 cmd/note-ai-migrate） |
 
 关键常量：`CurrentSchema = 2`、`MarkerFileName = ".data-version.json"`、`LegacySchema = 1`。
 
-磁盘布局契约常量：`SessionsDirName`、`TopicsDirName`、`ArchiveDirName`。这三个名字被 store（读写）、migrate（归档）、dataformat（旧格式检测）共同依赖，**必须以此处为唯一事实来源**，不要在其他包内重复写字面量。
+磁盘布局契约常量：`SessionsDirName`、`TopicsDirName`、`ArticlesDirName`、`ArchiveDirName`。这三个名字被 store（读写）、migrate（归档）、dataformat（旧格式检测）共同依赖，**必须以此处为唯一事实来源**，不要在其他包内重复写字面量。
 
 ## 11. config（go/internal/config）
 

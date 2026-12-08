@@ -12,6 +12,7 @@ type Settings struct {
 	BaseURL        string
 	Model          string
 	TimeoutSeconds int
+	MaxTokens      int
 	DataDir        string
 	SingleUser     bool
 }
@@ -62,11 +63,19 @@ func FromEnv(projectRoot string) Settings {
 		modelName = "gpt-4o-mini"
 	}
 
+	maxTokens := 0
+	if raw := os.Getenv("LLM_MAX_TOKENS"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxTokens = parsed
+		}
+	}
+
 	return Settings{
 		APIKey:         os.Getenv("LLM_API_KEY"),
 		BaseURL:        baseURL,
 		Model:          modelName,
 		TimeoutSeconds: timeout,
+		MaxTokens:      maxTokens,
 		DataDir:        dataDirValue,
 		SingleUser:     envFlag("NOTE_AI_SINGLE_USER", false),
 	}

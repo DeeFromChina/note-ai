@@ -23,6 +23,7 @@ const (
 const (
 	SessionsDirName = "sessions"
 	TopicsDirName   = "topics"
+	ArticlesDirName = "articles"
 	ArchiveDirName  = "_legacy"
 )
 
@@ -32,6 +33,10 @@ func SessionsDir(dataDir string) string {
 
 func TopicsDir(dataDir string) string {
 	return filepath.Join(dataDir, TopicsDirName)
+}
+
+func ArticlesDir(dataDir string) string {
+	return filepath.Join(dataDir, ArticlesDirName)
 }
 
 type Marker struct {

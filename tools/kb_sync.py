@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 """项目知识库同步工具。
 
@@ -29,9 +30,29 @@ MISS_SYNC_THRESHOLD = 3
 SUSTAIN_SECONDS = 1800
 STALE_DAYS = 30
 
-SCAN_DIRS = ["go/cmd", "go/internal", "go/pow-solver", "python/note_ai", "python/tests", "scripts", "tools"]
-SCAN_FILES = ["release.sh", "go/build.sh", "go/pow-solver/build.sh"]
+SCAN_DIRS = ["go/cmd", "go/internal", "go/pow-solver", "python/note_ai", "python/tests", "scripts", "tools", "docs"]
+SCAN_FILES = [
+    "release.sh",
+    "go/build.sh",
+    "go/pow-solver/build.sh",
+    "go/internal/web/assets/js/state.js",
+    "go/internal/web/assets/js/core.js",
+    "go/internal/web/assets/js/sessions.js",
+    "go/internal/web/assets/js/chat.js",
+    "go/internal/web/assets/js/deepseek.js",
+    "go/internal/web/assets/js/articles.js",
+    "go/internal/web/assets/js/main.js",
+    "go/internal/web/assets/css/base.css",
+    "go/internal/web/assets/css/layout.css",
+    "go/internal/web/assets/css/article.css",
+    "go/internal/web/assets/css/sidebar.css",
+    "go/internal/web/assets/css/chat.css",
+    "go/internal/web/assets/css/topic.css",
+    "go/internal/web/assets/css/responsive.css",
+    "python/scripts/gen_parity_fixtures.py",
+]
 DOC_DIRS = ["docs"]
+LOCAL_ONLY_ROOTS = {"docs", "python", "scripts"}
 SCAN_SUFFIX = {".py", ".js", ".html", ".go", ".sh"}
 SKIP_PARTS = {
     "__pycache__",
@@ -159,11 +180,17 @@ def collect_kb_map(sources=None):
 
     优先使用文档正文中实际出现的源文件路径（自动推导，避免手写声明漏项）；
     若正文未出现任何源文件路径，则回退到头部 <!-- kb-sources: ... --> 声明。
+    覆盖 knowledge/*.md 与 DOC_DIRS 下的全部 Markdown 文档。
     """
     src_rels = sorted(sources or {})
     generated = {SYMBOLS.name}
     kb_map = {}
-    for md in sorted(KB.glob("*.md")):
+    docs = list(sorted(KB.glob("*.md")))
+    for d in DOC_DIRS:
+        base = ROOT / d
+        if base.is_dir():
+            docs.extend(sorted(base.rglob("*.md")))
+    for md in docs:
         if md.name in generated:
             continue
         try:
@@ -434,13 +461,24 @@ def cmd_check():
 
 def _clean_path(cell: str) -> str:
     cell = cell.strip().strip("`")
+    if "（" in cell:
+        cell = cell.split("（", 1)[0].strip()
     if not cell or " " in cell or cell.startswith(("符号:", "章节:", "_(")):
         return ""
     if not re.search(r"\.(py|js|java|html|md|sh|xml|json|go)$", cell):
         return ""
-    if "（" in cell:
-        cell = cell.split("（", 1)[0].strip()
     return cell
+
+
+def _unavailable(path_str: str) -> bool:
+    """目标位于本地参考目录、且该目录在当前检出中整体缺失时返回 True。
+
+    `docs/`、`python/`、`scripts/` 被 `.gitignore` 排除，不随仓库分发；
+    INDEX.md 等被跟踪文档可以引用它们，但在干净检出里无法校验，
+    此时应跳过而非误报断链。
+    """
+    top = path_str.split("/", 1)[0]
+    return top in LOCAL_ONLY_ROOTS and not (ROOT / top).exists()
 
 
 def _check_doc_links(md: Path, text: str, rel_md: str) -> list:
@@ -454,32 +492,36 @@ def _check_doc_links(md: Path, text: str, rel_md: str) -> list:
         if not path_part:
             continue
         target = (md.parent / path_part).resolve()
-        if not target.exists():
+        if not target.exists() and not _unavailable(path_part):
             errors.append(f"{rel_md}:{lineno} 链接目标不存在 → {link}")
     return errors
 
 
-def cmd_verify():
-    errors = []
-    srcs = dict(iter_sources())
-    sources = {rel: {"symbols": extract_symbols(p)} for rel, p in srcs.items()}
-    doc_count = 0
+def _cell_paths(cell: str) -> list:
+    """从一个表格单元格里提取所有文件路径（支持 `a.py`、`b.py` 并列写法）。"""
+    cell = cell.strip()
+    if "（" in cell:
+        cell = cell.split("（", 1)[0]
+    out = []
+    for part in re.split(r"[、,]", cell):
+        t = _clean_path(part)
+        if t:
+            out.append(t)
+    return out
 
-    for md in sorted(KB.glob("*.md")):
-        text = md.read_text(encoding="utf-8")
-        rel_md = md.relative_to(ROOT).as_posix()
-        doc_count += 1
-        if re.search(r"<!--\s*kb-verify:\s*skip.*?-->", text):
+
+def _check_doc_tables(md: Path, text: str, rel_md: str, sources: dict) -> list:
+    """校验文档表格中的文件路径与 `符号:xxx` 锚点是否真实存在。"""
+    errors = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if "|" not in line:
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if "|" not in line:
-                continue
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) < 2:
-                continue
-            for cell in cells:
-                target = _clean_path(cell)
-                if not target:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        for cell in cells:
+            for target in _cell_paths(cell):
+                if _unavailable(target):
                     continue
                 if target.startswith("../") or target.startswith("./"):
                     resolved = (md.parent / target).resolve()
@@ -488,37 +530,53 @@ def cmd_verify():
                 elif "/" in target:
                     if not (ROOT / target).exists():
                         errors.append(f"{rel_md}:{lineno} 路径不存在 → {target}")
-            for cell in cells:
-                m = re.match(r"符号:([A-Za-z_$][\w$]*)", cell)
-                if not m:
-                    continue
-                name = m.group(1)
-                target = None
-                for c in cells:
-                    t = _clean_path(c)
-                    if t and "/" in t and t.endswith((".py", ".js", ".html", ".go", ".sh")) and (ROOT / t).exists():
-                        target = t
-                        break
+        line_paths = [t for c in cells for t in _cell_paths(c) if "/" in t]
+        for cell in cells:
+            for m in re.finditer(r"符号:([A-Za-z_$][\w$]*)", cell):
+                names = [m.group(1)]
+                rest = cell[m.end():].split("）", 1)[0]
+                for part in re.split(r"[/、,]", rest):
+                    p = part.strip().strip("`")
+                    if re.fullmatch(r"[A-Za-z_$][\w$]*", p):
+                        names.append(p)
+                own = [t for t in _cell_paths(cell) if "/" in t]
+                target = own[0] if own else (
+                    line_paths[0] if len(line_paths) == 1 else None)
                 if not target:
-                    errors.append(f"{rel_md}:{lineno} 符号 `{name}` 未找到所属文件")
+                    errors.append(f"{rel_md}:{lineno} 符号 `{names[0]}` 未找到所属文件")
                     continue
-                names = {s["name"] for s in sources.get(target, {}).get("symbols", [])}
-                if name not in names:
-                    errors.append(f"{rel_md}:{lineno} 符号不存在 → {name} @ {target}")
+                if _unavailable(target):
+                    continue
+                known = {s["name"] for s in sources.get(target, {}).get("symbols", [])}
+                for name in names:
+                    if name not in known:
+                        errors.append(f"{rel_md}:{lineno} 符号不存在 → {name} @ {target}")
+    return errors
 
-        errors.extend(_check_doc_links(md, text, rel_md))
 
-    for doc_dir in DOC_DIRS:
-        base = ROOT / doc_dir
-        if not base.is_dir():
+def _iter_doc_paths():
+    docs = sorted(KB.glob("*.md"))
+    for d in DOC_DIRS:
+        base = ROOT / d
+        if base.is_dir():
+            docs.extend(sorted(base.rglob("*.md")))
+    return docs
+
+
+def cmd_verify():
+    errors = []
+    srcs = dict(iter_sources())
+    sources = {rel: {"symbols": extract_symbols(p)} for rel, p in srcs.items()}
+    doc_count = 0
+
+    for md in _iter_doc_paths():
+        text = md.read_text(encoding="utf-8")
+        rel_md = md.relative_to(ROOT).as_posix()
+        doc_count += 1
+        if re.search(r"<!--\s*kb-verify:\s*skip.*?-->", text):
             continue
-        for md in sorted(base.rglob("*.md")):
-            text = md.read_text(encoding="utf-8")
-            rel_md = md.relative_to(ROOT).as_posix()
-            doc_count += 1
-            if re.search(r"<!--\s*kb-verify:\s*skip.*?-->", text):
-                continue
-            errors.extend(_check_doc_links(md, text, rel_md))
+        errors.extend(_check_doc_tables(md, text, rel_md, sources))
+        errors.extend(_check_doc_links(md, text, rel_md))
 
     if errors:
         print(f"[verify] 发现 {len(errors)} 处断链：", file=sys.stderr)

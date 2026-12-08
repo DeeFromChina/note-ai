@@ -7,6 +7,23 @@ import (
 	"noteai/internal/model"
 )
 
+const (
+	statusDiscussed = "已讨论"
+	statusPending   = "待展开"
+	statusSuggested = "建议补充"
+
+	sourceLLM  = "llm"
+	sourceSeed = "seed"
+
+	maxTopLevelNodes   = 6
+	maxChildNodes      = 5
+	maxOutlineDepth    = 3
+	outlineRebuildStep = 12
+
+	demoteDiscussedMisses = 6
+	demotePendingMisses   = 2
+)
+
 var titleNoisePattern = regexp.MustCompile(`[\s\-_.,:;()（）【】\[\]/]+`)
 
 func normalizeTitle(title string) string {
@@ -46,6 +63,9 @@ func cloneNode(node model.OutlineNode) model.OutlineNode {
 		Summary:  node.Summary,
 		Status:   node.Status,
 		Children: children,
+		Source:   node.Source,
+		Hits:     node.Hits,
+		Misses:   node.Misses,
 	}
 }
 
@@ -70,30 +90,67 @@ func mergeOne(existing []model.OutlineNode, candidate model.OutlineNode) []model
 		}
 	}
 	if index < 0 {
-		return append(existing, cloneNode(candidate))
+		created := cloneNode(candidate)
+		if created.Source == "" {
+			created.Source = sourceLLM
+		}
+		return append(existing, created)
 	}
 
 	existing[index].Summary = pickSummary(existing[index].Summary, candidate.Summary)
 	existing[index].Status = pickStatus(existing[index].Status, candidate.Status)
 	existing[index].Children = mergeOutlineNodes(existing[index].Children, candidate.Children)
+	if existing[index].Source == "" {
+		existing[index].Source = sourceLLM
+	}
 	return existing
 }
 
 func pickSummary(current, incoming string) string {
-	if current == "" && incoming != "" {
+	if incoming == "" {
+		return current
+	}
+	if current == "" {
+		return incoming
+	}
+	if len([]rune(incoming)) > len([]rune(current)) {
 		return incoming
 	}
 	return current
 }
 
-func pickStatus(current, incoming string) string {
-	priority := map[string]int{"已讨论": 3, "待展开": 2, "建议补充": 1}
-	existingScore := priority[current]
-	incomingScore := priority[incoming]
-	if existingScore >= incomingScore {
-		return current
+func statusScore(status string) int {
+	switch status {
+	case statusDiscussed:
+		return 2
+	case statusPending:
+		return 1
+	default:
+		return 0
 	}
-	return incoming
+}
+
+func pickStatus(current, incoming string) string {
+	if statusScore(incoming) > statusScore(current) {
+		return incoming
+	}
+	return current
+}
+
+func conceptMentioned(text, title string) bool {
+	if titleMentioned(text, title) {
+		return true
+	}
+	key := conceptKey(title)
+	if key == normalizeTitle(title) {
+		return false
+	}
+	for _, alias := range conceptGroups[key] {
+		if strings.Contains(strings.ToLower(text), strings.ToLower(alias)) {
+			return true
+		}
+	}
+	return false
 }
 
 func titleMentioned(text, title string) bool {
@@ -113,29 +170,103 @@ func (e *SuggestionEngine) BuildSuggestions(text string) []model.OutlineNode {
 	if containsAny(text, []string{"设计", "方案", "产品功能", "功能设计", "系统设计"}) {
 		suggestions = append(suggestions, solutionDesignOutline()...)
 	}
-	return mergeOutlineNodes(nil, suggestions)
+	return markSource(mergeOutlineNodes(nil, suggestions), sourceSeed)
+}
+
+func markSource(nodes []model.OutlineNode, source string) []model.OutlineNode {
+	for index := range nodes {
+		if nodes[index].Source == "" {
+			nodes[index].Source = source
+		}
+		markSource(nodes[index].Children, source)
+	}
+	return nodes
 }
 
 func (e *SuggestionEngine) EnrichOutline(outline []model.OutlineNode, text string) []model.OutlineNode {
 	enriched := mergeOutlineNodes(nil, outline)
 	for index := range enriched {
-		e.enrichNode(&enriched[index], text, 1, 3)
+		e.enrichNode(&enriched[index], text, 1)
 	}
 	return enriched
 }
 
-func (e *SuggestionEngine) enrichNode(node *model.OutlineNode, text string, depth, maxDepth int) {
-	if depth >= maxDepth {
+func (e *SuggestionEngine) enrichNode(node *model.OutlineNode, text string, depth int) {
+	if depth >= maxOutlineDepth || len(node.Children) >= maxChildNodes {
 		return
 	}
-	additions := childrenForConcept(conceptKey(node.Title), text)
-	node.Children = mergeOutlineNodes(node.Children, additions)
-	for index := range node.Children {
-		if node.Children[index].Status == "建议补充" && titleMentioned(text, node.Children[index].Title) {
-			node.Children[index].Status = "待展开"
+	if conceptMentioned(text, node.Title) {
+		additions := markSource(childrenForConcept(conceptKey(node.Title)), sourceSeed)
+		node.Children = mergeOutlineNodes(node.Children, additions)
+		if len(node.Children) > maxChildNodes {
+			node.Children = node.Children[:maxChildNodes]
 		}
-		e.enrichNode(&node.Children[index], text, depth+1, maxDepth)
 	}
+	for index := range node.Children {
+		if node.Children[index].Status == statusSuggested && conceptMentioned(text, node.Children[index].Title) {
+			node.Children[index].Status = statusPending
+		}
+		e.enrichNode(&node.Children[index], text, depth+1)
+	}
+}
+
+func (e *SuggestionEngine) PruneOutline(outline []model.OutlineNode, text string) []model.OutlineNode {
+	return pruneNodes(outline, text, 1)
+}
+
+func dropThreshold(source string) int {
+	if source == sourceSeed {
+		return 4
+	}
+	return 3
+}
+
+func pruneNodes(nodes []model.OutlineNode, text string, depth int) []model.OutlineNode {
+	if len(nodes) == 0 {
+		return nodes
+	}
+	if depth > maxOutlineDepth {
+		return nil
+	}
+	kept := make([]model.OutlineNode, 0, len(nodes))
+	for _, node := range nodes {
+		mentioned := conceptMentioned(text, node.Title)
+		if mentioned {
+			node.Hits++
+			node.Misses = 0
+		} else {
+			node.Misses++
+			if node.Hits > 0 {
+				node.Hits--
+			}
+		}
+		node.Children = pruneNodes(node.Children, text, depth+1)
+		if node.Status == statusDiscussed {
+			if node.Misses >= demoteDiscussedMisses {
+				node.Status = statusPending
+			}
+			kept = append(kept, node)
+			continue
+		}
+		if !mentioned && node.Hits == 0 && len(node.Children) == 0 && node.Misses >= dropThreshold(node.Source) {
+			continue
+		}
+		if node.Status == statusPending && node.Misses >= demotePendingMisses && node.Hits == 0 {
+			node.Status = statusSuggested
+		}
+		kept = append(kept, node)
+	}
+	if depth == 1 && len(kept) > maxTopLevelNodes {
+		kept = kept[:maxTopLevelNodes]
+	}
+	if depth > 1 && len(kept) > maxChildNodes {
+		kept = kept[:maxChildNodes]
+	}
+	return kept
+}
+
+func needsRebuild(turns int) bool {
+	return turns > 0 && turns%outlineRebuildStep == 0
 }
 
 func productAnalysisOutline() []model.OutlineNode {
@@ -223,7 +354,7 @@ func solutionDesignOutline() []model.OutlineNode {
 	}
 }
 
-func childrenForConcept(key, text string) []model.OutlineNode {
+func childrenForConcept(key string) []model.OutlineNode {
 	switch key {
 	case "product_scope":
 		return []model.OutlineNode{

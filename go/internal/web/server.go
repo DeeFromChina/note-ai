@@ -3,9 +3,11 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
+	"noteai/internal/article"
 	"noteai/internal/auth"
 	"noteai/internal/chat"
 	"noteai/internal/config"
@@ -15,6 +17,11 @@ import (
 )
 
 const LocalOwner = "local"
+
+const (
+	DefaultLLMBaseURL = "https://api.openai.com/v1"
+	DefaultLLMModel   = "gpt-4o-mini"
+)
 
 type SessionSummary struct {
 	SessionID string `json:"session_id"`
@@ -33,6 +40,11 @@ type Server struct {
 	credentialStore *deepseek.CredentialStore
 	linkStore       *deepseek.LinkStore
 	chatService     *chat.Service
+	articleService  *article.Service
+	articleStore    *store.ArticleStore
+	llmConfigStore  *store.LLMConfigStore
+	llmSettings     config.Settings
+	llmMu           sync.Mutex
 	updateChecker   *update.Checker
 	updateOnce      sync.Once
 	updateStatus    update.Status
@@ -43,6 +55,7 @@ type Server struct {
 	deepseekMu      sync.Mutex
 	deepseekCache   *deepseek.Client
 	managerCache    *deepseek.SessionManager
+	chatAnswerer    chat.Answerer
 	mux             *http.ServeMux
 }
 
@@ -63,6 +76,10 @@ func NewServer(settings config.Settings) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	articleStore, err := store.NewArticleStore(settings.DataDir)
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		settings:        settings,
@@ -75,10 +92,97 @@ func NewServer(settings config.Settings) (*Server, error) {
 		notifyStore:     notifyStore,
 		bootID:          newBootID(),
 		jobs:            newJobManager(),
+		articleStore:    articleStore,
+		llmConfigStore:  store.NewLLMConfigStore(settings.DataDir),
 	}
-	s.chatService = chat.NewService(settings, nil, s.sessionManager, sessions, topics)
+	s.settings = applyLLMConfig(s.settings, s.llmConfigStore)
+	s.llmSettings = s.settings
+	s.rebuildLLMServices()
 	s.mux = s.buildMux()
 	return s, nil
+}
+
+func applyLLMConfig(settings config.Settings, llmStore *store.LLMConfigStore) config.Settings {
+	settings = normalizeLLMSettings(settings)
+	stored, ok := llmStore.Load()
+	if !ok {
+		return settings
+	}
+	if strings.TrimSpace(stored.APIKey) != "" {
+		settings.APIKey = strings.TrimSpace(stored.APIKey)
+	}
+	if strings.TrimSpace(stored.BaseURL) != "" {
+		settings.BaseURL = strings.TrimSpace(stored.BaseURL)
+	}
+	if strings.TrimSpace(stored.Model) != "" {
+		settings.Model = strings.TrimSpace(stored.Model)
+	}
+	if stored.TimeoutSeconds > 0 {
+		settings.TimeoutSeconds = stored.TimeoutSeconds
+	}
+	if stored.MaxTokens > 0 {
+		settings.MaxTokens = stored.MaxTokens
+	}
+	return settings
+}
+
+func normalizeLLMSettings(settings config.Settings) config.Settings {
+	if strings.TrimSpace(settings.BaseURL) == "" {
+		settings.BaseURL = DefaultLLMBaseURL
+	}
+	if strings.TrimSpace(settings.Model) == "" {
+		settings.Model = DefaultLLMModel
+	}
+	return settings
+}
+
+func (s *Server) rebuildLLMServices() {
+	s.llmMu.Lock()
+	defer s.llmMu.Unlock()
+	s.chatService = chat.NewService(s.llmSettings, nil, s.chatManager, s.sessionStore, s.topicStore)
+	s.articleService = article.NewService(chat.DefaultClient(s.llmSettings), s.sessionStore, s.topicStore, s.articleStore)
+	s.articleService.SetMaxTokens(s.llmSettings.MaxTokens)
+}
+
+func (s *Server) updateLLMSettings(apply func(*config.Settings)) {
+	s.llmMu.Lock()
+	defer s.llmMu.Unlock()
+	apply(&s.llmSettings)
+	s.chatService = chat.NewService(s.llmSettings, nil, s.chatManager, s.sessionStore, s.topicStore)
+	s.articleService = article.NewService(chat.DefaultClient(s.llmSettings), s.sessionStore, s.topicStore, s.articleStore)
+	s.articleService.SetMaxTokens(s.llmSettings.MaxTokens)
+}
+
+func (s *Server) currentLLMSettings() config.Settings {
+	s.llmMu.Lock()
+	defer s.llmMu.Unlock()
+	return s.llmSettings
+}
+
+func (s *Server) llmChat() *chat.Service {
+	s.llmMu.Lock()
+	defer s.llmMu.Unlock()
+	return s.chatService
+}
+
+func (s *Server) llmArticles() *article.Service {
+	s.llmMu.Lock()
+	defer s.llmMu.Unlock()
+	return s.articleService
+}
+
+func (s *Server) chatManager() chat.Answerer {
+	s.deepseekMu.Lock()
+	override := s.chatAnswerer
+	s.deepseekMu.Unlock()
+	if override != nil {
+		return override
+	}
+	manager := s.sessionManager()
+	if manager == nil {
+		return nil
+	}
+	return manager
 }
 
 func (s *Server) sessionManager() *deepseek.SessionManager {
@@ -101,7 +205,42 @@ func (s *Server) sessionManager() *deepseek.SessionManager {
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.requireLogin(s.mux)
+	return withLocalCORS(s.requireLogin(s.mux))
+}
+
+func withLocalCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if !isLocalOrigin(origin) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLocalOrigin(origin string) bool {
+	if origin == "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	switch parsed.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	return false
 }
 
 var apiPublicPaths = map[string]bool{
@@ -174,7 +313,11 @@ func (s *Server) buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/deepseek/login", s.handleDeepseekLogin)
 	mux.HandleFunc("/api/deepseek/login/", s.handleDeepseekLoginJob)
 	mux.HandleFunc("/api/session/", s.handleSession)
+	mux.HandleFunc("/api/articles", s.handleArticles)
+	mux.HandleFunc("/api/article/", s.handleArticle)
 	mux.HandleFunc("/api/chat", s.handleChat)
+	mux.HandleFunc("/api/llm/config", s.handleLLMConfig)
+	mux.HandleFunc("/api/llm/models", s.handleLLMModels)
 	mux.HandleFunc("/v1/responses", s.handleResponses)
 	mux.HandleFunc("/api/v1/responses", s.handleResponses)
 	mux.HandleFunc("/", s.handleIndex)

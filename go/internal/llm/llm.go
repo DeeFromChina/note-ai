@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"noteai/internal/model"
 )
@@ -21,11 +22,21 @@ type Client interface {
 	CreateChatCompletion(messages []Message, temperature float64) (string, error)
 }
 
+type Options struct {
+	Temperature float64
+	MaxTokens   int
+}
+
+type OptionedClient interface {
+	CreateChatCompletionWithOptions(messages []Message, options Options) (string, error)
+}
+
 type OpenAIConfig struct {
 	APIKey         string
 	BaseURL        string
 	Model          string
 	TimeoutSeconds int
+	MaxTokens      int
 }
 
 type OpenAICompatibleClient struct {
@@ -33,24 +44,85 @@ type OpenAICompatibleClient struct {
 	httpClient *http.Client
 }
 
+const defaultTimeout = 120 * time.Second
+
+const (
+	defaultMaxTokens  = 4096
+	maxTokensCeiling  = 16384
+	maxTokensAttempts = 3
+)
+
 func NewOpenAICompatibleClient(config OpenAIConfig) *OpenAICompatibleClient {
-	return &OpenAICompatibleClient{config: config, httpClient: &http.Client{}}
+	timeout := defaultTimeout
+	if config.TimeoutSeconds > 0 {
+		timeout = time.Duration(config.TimeoutSeconds) * time.Second
+	}
+	return &OpenAICompatibleClient{
+		config:     config,
+		httpClient: &http.Client{Timeout: timeout},
+	}
 }
 
 func (c *OpenAICompatibleClient) CreateChatCompletion(messages []Message, temperature float64) (string, error) {
+	return c.CreateChatCompletionWithOptions(messages, Options{Temperature: temperature})
+}
+
+func (c *OpenAICompatibleClient) CreateChatCompletionWithOptions(messages []Message, options Options) (string, error) {
+	maxTokens := options.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = c.config.MaxTokens
+	}
+	if maxTokens <= 0 {
+		maxTokens = defaultMaxTokens
+	}
+
+	var lastErr error
+	for attempt := 0; attempt < maxTokensAttempts; attempt++ {
+		content, truncated, err := c.requestCompletion(messages, options.Temperature, maxTokens)
+		if err != nil {
+			return "", err
+		}
+		if !truncated {
+			return content, nil
+		}
+		lastErr = fmt.Errorf("LLM response truncated at max_tokens=%d", maxTokens)
+		if maxTokens >= maxTokensCeiling {
+			break
+		}
+		maxTokens = nextMaxTokens(maxTokens)
+	}
+	return "", lastErr
+}
+
+func nextMaxTokens(current int) int {
+	if current <= 0 {
+		return defaultMaxTokens
+	}
+	doubled := current * 2
+	if doubled > maxTokensCeiling {
+		return maxTokensCeiling
+	}
+	return doubled
+}
+
+func (c *OpenAICompatibleClient) requestCompletion(messages []Message, temperature float64, maxTokens int) (string, bool, error) {
 	endpoint := c.resolveEndpoint()
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model":       c.config.Model,
 		"messages":    messages,
 		"temperature": temperature,
-	})
+	}
+	if maxTokens > 0 {
+		payload["max_tokens"] = maxTokens
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if strings.TrimSpace(c.config.APIKey) != "" {
@@ -59,23 +131,31 @@ func (c *OpenAICompatibleClient) CreateChatCompletion(messages []Message, temper
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("LLM request failed: %v", err)
+		return "", false, fmt.Errorf("LLM request failed: %v", err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("LLM request failed: %v", err)
+		return "", false, fmt.Errorf("LLM request failed: %v", err)
 	}
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("LLM request failed with status %d: %s", resp.StatusCode, string(raw))
+		return "", false, fmt.Errorf("LLM request failed with status %d: %s", resp.StatusCode, string(raw))
 	}
 
 	var decoded map[string]any
 	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return "", fmt.Errorf("LLM request failed: %v", err)
+		return "", false, fmt.Errorf("LLM request failed: %v", err)
 	}
-	return extractMessageContent(decoded)
+	truncated := finishReasonTruncated(decoded)
+	content, err := extractMessageContent(decoded)
+	if err != nil {
+		if truncated {
+			return "", true, nil
+		}
+		return "", false, err
+	}
+	return content, truncated, nil
 }
 
 func (c *OpenAICompatibleClient) resolveEndpoint() string {
@@ -84,6 +164,89 @@ func (c *OpenAICompatibleClient) resolveEndpoint() string {
 		return baseURL
 	}
 	return baseURL + "/chat/completions"
+}
+
+func resolveModelsEndpoint(baseURL string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(trimmed, "/chat/completions") {
+		trimmed = strings.TrimSuffix(trimmed, "/chat/completions")
+	}
+	if strings.HasSuffix(trimmed, "/models") {
+		return trimmed
+	}
+	return trimmed + "/models"
+}
+
+func ListModels(baseURL, apiKey string, timeoutSeconds int) ([]string, error) {
+	if strings.TrimSpace(baseURL) == "" {
+		return nil, fmt.Errorf("base url 不能为空")
+	}
+	client := &http.Client{Timeout: defaultTimeout}
+	if timeoutSeconds > 0 {
+		client.Timeout = time.Duration(timeoutSeconds) * time.Second
+	}
+	req, err := http.NewRequest(http.MethodGet, resolveModelsEndpoint(baseURL), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(apiKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("获取模型列表失败: %v", err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("获取模型列表失败: %v", err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("获取模型列表失败（HTTP %d）: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, fmt.Errorf("获取模型列表失败: %v", err)
+	}
+	return extractModelIDs(decoded), nil
+}
+
+func extractModelIDs(payload map[string]any) []string {
+	records, _ := payload["data"].([]any)
+	if len(records) == 0 {
+		records, _ = payload["models"].([]any)
+	}
+	ids := make([]string, 0, len(records))
+	seen := make(map[string]bool, len(records))
+	for _, item := range records {
+		id := ""
+		switch value := item.(type) {
+		case string:
+			id = value
+		case map[string]any:
+			id = asString(value["id"])
+		}
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func finishReasonTruncated(payload map[string]any) bool {
+	choices, _ := payload["choices"].([]any)
+	if len(choices) == 0 {
+		return false
+	}
+	first, _ := choices[0].(map[string]any)
+	return strings.TrimSpace(asString(first["finish_reason"])) == "length"
 }
 
 func extractMessageContent(payload map[string]any) (string, error) {

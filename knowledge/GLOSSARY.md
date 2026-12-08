@@ -1,6 +1,6 @@
 # 术语表（GLOSSARY）
 
-<!-- kb-sources: go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/outline.go, go/internal/topic/updater.go -->
+<!-- kb-sources: go/internal/article/article.go, go/internal/chat/chat.go, go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/article_store.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/digest.go, go/internal/topic/outline.go, go/internal/topic/updater.go, python/scripts/gen_parity_fixtures.py -->
 
 > 只收录本项目特有、容易混淆的术语。通用编程概念不在此列。
 
@@ -15,9 +15,64 @@
 
 对某个会话的**结构化提炼**：摘要 + 大纲树（节点含标题、状态、子节点）。每个会话对应一份，存为 `.json`，同时渲染为 `.md`。
 
-- 生成：`go/internal/topic/updater.go`
+- 增量归纳入口：`go/internal/chat/chat.go` 的 `Service.digestSession`（对话链路）
+- 全量归纳入口：`go/internal/topic/updater.go` 的 `Updater.Update`（历史同步导入用）
+- 增量分块实现：`go/internal/topic/digest.go` 的 `DigestIncremental`
 - 存储与渲染：`go/internal/store/topic_store.go` 的 `RenderTopicMarkdown`
 - 模型：`model.TopicDocument`
+
+## 归纳游标（Digested Seq）
+
+主题文档字段 `digested_seq`（`model.TopicDocument.DigestedSeq`），记录**已经归纳到哪条消息的 seq**。
+
+- 作用：增量归纳的唯一检查点，`LoadRange(sessionID, digested_seq, ...)` 只读取之后的新消息
+- 推进时机：每个归纳块成功合并后，取该块的 `digestChunk.Cursor` 更新
+- 超长单条消息被拆成多个分片时，只有**最后一个分片**带游标，其余分片游标为 0，确保整条消息完整消化后才推进
+- 失败语义：不推进即表示该块未消化，下一轮会自动重试
+
+## 归纳块（Digest Chunk）
+
+增量归纳的处理单元，由 `splitDigestChunks` 按 `digestChunkChars`（6000 字符）预算切分，尽量对齐完整的问/答轮次；单条超长消息用滑窗重叠 400 字符（`digestChunkOverlap`）切分。
+
+- 每块独立调用一次 LLM，做「已有文档 + 本块增量」的合并
+- 每块成功即落盘，实现断点续传
+
+## 归纳兜底（Fallback Document）
+
+当一轮归纳**没有任何块成功落盘**时，`Service.buildFallbackDocument` 生成的占位文档，避免右侧面板空白。
+
+- 判定依据：`digestSession` 返回的 `persisted` 标记（任一 `onProgress` 回调里 `topicStore.Save` 成功即置 true）
+- 已有文档时兜底只刷新 `turns` 与 `updated_at`，不覆盖已沉淀内容
+- 只要有一块成功，即使其余块失败也不兜底，失败块靠未推进的 `digested_seq` 在下一轮重试
+
+## 稿件（Article）
+
+从某个会话的归纳结果生成的**可编辑文章**。一个会话可以产出多篇稿件，彼此独立归档、独立排期、独立改稿。
+
+- 生成与拆分：`go/internal/article/article.go` 的 `Service.Generate` / `Service.Split`
+- 存储：`go/internal/store/article_store.go` 的 `ArticleStore`，落在 `data/articles/`
+- 模型：`model.Article`
+
+## 段落批注（Article Segment）
+
+稿件的正文单元。每段含 `md`（正文）、`intent`（立意）、`comment`（点评）、`advice`（建议）四个字段，对应界面上的 Word 式批注。
+
+- 来源 `origin`：`ai`（AI 补全）、`user`（采纳改写）、`gap`（待补）
+- 构建：`buildSegments`；更新：`Service.UpdateSegment`
+
+## 改稿子会话（Article Sub Chat）
+
+挂在**稿件**而非会话上的对话。用户可在其中要求 AI 改写全文或指定段落，结果只影响该稿件，源会话与归纳文档不变。
+
+- 数据结构：`model.ArticleSubMessage`，存在稿件 `SubChat` 字段
+- 入口：`Service.Revise`（`scope` = full / segment）
+
+## 排期（Article Plan）
+
+稿件的发布计划：目标渠道、计划时间、状态（draft / scheduled / published）。
+
+- 模型：`model.ArticlePlan`
+- 更新：`Service.UpdatePlan`；发布：`Service` 的 publish 分支
 
 ## 大纲节点（Outline Node）
 
@@ -67,7 +122,7 @@ DeepSeek 网页端请求前的计算挑战。客户端需算出一个满足难�
 
 ## 降级 / Demo 模式
 
-无 API key 或无网络时，用 `DemoClient` 生成模板化回答，保证功能可演示。
+`DemoClient` 生成模板化回答，仅用于本地演示与单元测试；**左侧聊天链路不会在运行时降级到它**（凭证缺失直接报错）。
 位置：`go/internal/llm/llm.go` 的 `DemoClient`。
 
 ## Responses API

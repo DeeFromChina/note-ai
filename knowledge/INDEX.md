@@ -1,6 +1,6 @@
 # 项目知识库索引（INDEX）
 
-<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai-migrate/main_test.go, go/cmd/note-ai/main.go, go/cmd/note-ai/main_test.go, go/internal/auth/auth.go, go/internal/chat/chat.go, go/internal/chat/chat_test.go, go/internal/chat/payload_parity_test.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/browser_login.go, go/internal/deepseek/client.go, go/internal/deepseek/completion.go, go/internal/deepseek/credentials.go, go/internal/deepseek/decode.go, go/internal/deepseek/deepseek_test.go, go/internal/deepseek/httpget.go, go/internal/deepseek/jsonutil.go, go/internal/deepseek/link_store.go, go/internal/deepseek/parity_test.go, go/internal/deepseek/pow.go, go/internal/deepseek/pow_test.go, go/internal/deepseek/process_unix.go, go/internal/deepseek/process_windows.go, go/internal/deepseek/realdata_verify_test.go, go/internal/deepseek/seed_prompt.go, go/internal/deepseek/session_manager.go, go/internal/deepseek/stream.go, go/internal/deepseek/stream_test.go, go/internal/deepseek/sync.go, go/internal/deepseek/transcript.go, go/internal/llm/llm.go, go/internal/model/model.go, go/internal/responses/responses.go, go/internal/responses/responses_test.go, go/internal/store/notify_store.go, go/internal/store/notify_store_test.go, go/internal/store/session_store.go, go/internal/store/store_test.go, go/internal/store/timeutil.go, go/internal/store/timeutil_test.go, go/internal/store/topic_store.go, go/internal/topic/concepts.go, go/internal/topic/outline.go, go/internal/topic/prompt.go, go/internal/topic/updater.go, go/internal/topic/updater_test.go, go/internal/update/update.go, go/internal/update/update_test.go, go/internal/version/version.go, go/internal/web/auth_handlers.go, go/internal/web/auth_handlers_test.go, go/internal/web/chat_handlers.go, go/internal/web/chat_handlers_test.go, go/internal/web/deepseek_handlers.go, go/internal/web/deepseek_handlers_test.go, go/internal/web/embed.go, go/internal/web/index.html, go/internal/web/jobs.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/session_paging_test.go, go/internal/web/topic_isolation_test.go, go/internal/web/version_handlers.go, go/internal/web/version_handlers_test.go, go/pow-solver/bench_test.go, go/pow-solver/build.sh, go/pow-solver/cmd/pow-solver/main.go, go/pow-solver/keccak.go, go/pow-solver/solve.go, go/pow-solver/solve_test.go, python/note_ai/__init__.py, python/note_ai/auth.py, python/note_ai/chat_service.py, python/note_ai/cli.py, python/note_ai/config.py, python/note_ai/deepseek_credentials.py, python/note_ai/deepseek_pow.py, python/note_ai/deepseek_request_queue.py, python/note_ai/deepseek_session_manager.py, python/note_ai/deepseek_web_client.py, python/note_ai/llm_client.py, python/note_ai/models.py, python/note_ai/outline.py, python/note_ai/responses_service.py, python/note_ai/storage.py, python/note_ai/topic_document.py, python/note_ai/web/index.html, python/note_ai/web_app.py, python/tests/test_auth.py, python/tests/test_chat_service.py, python/tests/test_chat_service_deepseek.py, python/tests/test_deepseek_credentials.py, python/tests/test_deepseek_session_manager.py, python/tests/test_deepseek_web_client.py, python/tests/test_responses_endpoint.py, python/tests/test_responses_service.py, python/tests/test_storage_security.py, python/tests/test_web_app.py, release.sh, scripts/diff_live_apis.py, scripts/diff_session_writes.py, tools/kb_sync.py -->
+<!-- kb-sources: docs/prototype-workspace.html, go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai-migrate/main_test.go, go/cmd/note-ai/main.go, go/cmd/note-ai/main_test.go, go/internal/article/article.go, go/internal/article/article_test.go, go/internal/auth/auth.go, go/internal/chat/chat.go, go/internal/chat/chat_test.go, go/internal/chat/payload_parity_test.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/browser_login.go, go/internal/deepseek/client.go, go/internal/deepseek/completion.go, go/internal/deepseek/credentials.go, go/internal/deepseek/decode.go, go/internal/deepseek/deepseek_test.go, go/internal/deepseek/httpget.go, go/internal/deepseek/jsonutil.go, go/internal/deepseek/link_store.go, go/internal/deepseek/parity_test.go, go/internal/deepseek/pow.go, go/internal/deepseek/pow_test.go, go/internal/deepseek/process_unix.go, go/internal/deepseek/process_windows.go, go/internal/deepseek/realdata_verify_test.go, go/internal/deepseek/seed_prompt.go, go/internal/deepseek/session_manager.go, go/internal/deepseek/stream.go, go/internal/deepseek/stream_test.go, go/internal/deepseek/sync.go, go/internal/deepseek/transcript.go, go/internal/llm/llm.go, go/internal/llm/llm_test.go, go/internal/model/model.go, go/internal/responses/responses.go, go/internal/responses/responses_test.go, go/internal/store/article_store.go, go/internal/store/llm_config_store.go, go/internal/store/notify_store.go, go/internal/store/notify_store_test.go, go/internal/store/session_segment.go, go/internal/store/session_store.go, go/internal/store/store_test.go, go/internal/store/timeutil.go, go/internal/store/timeutil_test.go, go/internal/store/topic_store.go, go/internal/topic/concepts.go, go/internal/topic/digest.go, go/internal/topic/digest_test.go, go/internal/topic/outline.go, go/internal/topic/prompt.go, go/internal/topic/updater.go, go/internal/topic/updater_test.go, go/internal/update/update.go, go/internal/update/update_test.go, go/internal/version/version.go, go/internal/web/article_handlers.go, go/internal/web/assets/css/article.css, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/articles.js, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/auth_handlers.go, go/internal/web/auth_handlers_test.go, go/internal/web/chat_handlers.go, go/internal/web/chat_handlers_test.go, go/internal/web/deepseek_handlers.go, go/internal/web/deepseek_handlers_test.go, go/internal/web/embed.go, go/internal/web/index.html, go/internal/web/jobs.go, go/internal/web/llm_handlers.go, go/internal/web/llm_handlers_test.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/session_paging_test.go, go/internal/web/topic_isolation_test.go, go/internal/web/version_handlers.go, go/internal/web/version_handlers_test.go, go/pow-solver/bench_test.go, go/pow-solver/build.sh, go/pow-solver/cmd/pow-solver/main.go, go/pow-solver/keccak.go, go/pow-solver/solve.go, go/pow-solver/solve_test.go, python/note_ai/__init__.py, python/note_ai/auth.py, python/note_ai/chat_service.py, python/note_ai/cli.py, python/note_ai/config.py, python/note_ai/deepseek_credentials.py, python/note_ai/deepseek_pow.py, python/note_ai/deepseek_request_queue.py, python/note_ai/deepseek_session_manager.py, python/note_ai/deepseek_web_client.py, python/note_ai/llm_client.py, python/note_ai/models.py, python/note_ai/outline.py, python/note_ai/responses_service.py, python/note_ai/storage.py, python/note_ai/topic_document.py, python/note_ai/web/index.html, python/note_ai/web_app.py, python/scripts/gen_parity_fixtures.py, python/tests/test_auth.py, python/tests/test_chat_service.py, python/tests/test_chat_service_deepseek.py, python/tests/test_deepseek_credentials.py, python/tests/test_deepseek_session_manager.py, python/tests/test_deepseek_web_client.py, python/tests/test_responses_endpoint.py, python/tests/test_responses_service.py, python/tests/test_storage_security.py, python/tests/test_web_app.py, release.sh, scripts/diff_live_apis.py, scripts/diff_session_writes.py, tools/kb_sync.py -->
 
 > **这是定位代码的第一入口。** 先在这里查表，命中后直接读目标文件对应符号，不要全局扫描。
 > 未命中时才用 Grep / SearchCodebase，命中后请把新条目补回本文件。
@@ -47,6 +47,11 @@
 | 看分页参数怎么解析 | go/internal/web/session_handlers.go | 符号:pageLimit / 符号:pageBeforeSeq |
 | 看聊天接口 | go/internal/web/chat_handlers.go | 符号:handleChat |
 | 看 Responses 兼容接口 | go/internal/web/chat_handlers.go | 符号:handleResponses |
+| 看模型配置（API Key / Base URL / 超时 / 输出上限）读写接口 | go/internal/web/llm_handlers.go | 符号:handleLLMConfig |
+| 看模型列表自动获取接口 | go/internal/web/llm_handlers.go | 符号:handleLLMModels |
+| 看上游 `/models` 拉取与解析 | go/internal/llm/llm.go | 符号:ListModels |
+| 看单轮 max_tokens 限制与截断重试 | go/internal/llm/llm.go | 符号:CreateChatCompletionWithOptions |
+| 看模型配置如何覆盖启动配置 | go/internal/web/server.go | 符号:applyLLMConfig |
 | 看认证接口 | go/internal/web/auth_handlers.go | 文件全文 |
 | 看版本接口 | go/internal/web/version_handlers.go | 文件全文 |
 | 看前端资源怎么内嵌 | go/internal/web/embed.go | 文件全文 |
@@ -60,6 +65,7 @@
 | 看上下文窗口怎么截断 | go/internal/chat/chat.go | 符号:contextMessageWindow |
 | 看系统提示词怎么构造 | go/internal/chat/chat.go | 符号:buildSystemPrompt |
 | 看 LLM 抽象与 OpenAI 实现 | go/internal/llm/llm.go | 符号:Client |
+| 看无 API Key 时的演示实现 | go/internal/chat/chat.go | 符号:DefaultClient |
 | 看 OpenAI Responses API 兼容层 | go/internal/responses/responses.go | 符号:Service.Create |
 | 看流式响应如何组装 SSE | go/internal/responses/responses.go | 符号:RenderSSE |
 | 看 response id 的编解码 | go/internal/responses/responses.go | 符号:BuildResponseID / 符号:ParseResponseID |
@@ -102,11 +108,38 @@
 
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
-| 看主题文档如何随对话更新 | go/internal/topic/updater.go | 符号:Updater |
+| 看主题文档如何随对话更新 | go/internal/chat/chat.go | 符号:Service.digestSession |
+| 看增量归纳如何按 seq 游标续传 | go/internal/topic/digest.go | 符号:DigestIncremental |
+| 看对话如何切分成归纳块 | go/internal/topic/digest.go | 符号:splitDigestChunks |
+| 看增量块如何并进已有文档 | go/internal/topic/digest.go | 符号:mergeDigestDocument |
+| 看按 seq 范围读取增量消息 | go/internal/store/session_store.go | 符号:SessionStore.LoadRange |
+| 看全量归纳（同步导入用） | go/internal/topic/updater.go | 符号:Updater.Update |
 | 看大纲合并与建议 | go/internal/topic/outline.go | 符号:mergeOutlineNodes |
+| 看大纲节点如何淘汰与状态降级 | go/internal/topic/outline.go | 符号:pruneNodes |
+| 看节点命中/未命中计数如何跨轮继承 | go/internal/topic/updater.go | 符号:inheritState |
+| 看多久触发一次完整重建 | go/internal/topic/outline.go | 符号:needsRebuild |
 | 看概念词典（业务词条，改词条找这里） | go/internal/topic/concepts.go | 符号:conceptGroups |
 | 看概念展示顺序 | go/internal/topic/concepts.go | 符号:conceptOrder |
 | 看主题提示词构造 | go/internal/topic/prompt.go | 符号:buildSummaryPrompt |
+| 看增量归纳提示词构造 | go/internal/topic/prompt.go | 符号:buildDigestPrompt |
+
+### A6.5 稿件与排期
+
+| 我想… | 目标文件 | 锚点 |
+|---|---|---|
+| 看稿件怎么从会话归纳生成 | go/internal/article/article.go | 符号:Service.Generate |
+| 看归纳条目如何映射为文章段落 | go/internal/article/article.go | 符号:flattenOutline / 符号:buildSegments |
+| 看会话无 outline 时的兜底归纳 | go/internal/article/article.go | 符号:fallbackSummary |
+| 看单会话多稿件怎么拆分 | go/internal/article/article.go | 符号:Service.Split |
+| 看稿件重新生成 | go/internal/article/article.go | 符号:Service.Regenerate |
+| 看段落正文直接改写 | go/internal/article/article.go | 符号:Service.UpdateSegment |
+| 看排期与状态流转 | go/internal/article/article.go | 符号:Service.UpdatePlan |
+| 看改稿子会话（全文 / 单段） | go/internal/article/article.go | 符号:Service.Revise |
+| 看稿件导出 Markdown | go/internal/article/article.go | 符号:articleMarkdown / 符号:Service.Markdown |
+| 看稿件存储布局与缓存 | go/internal/store/article_store.go | 符号:ArticleStore |
+| 看稿件接口路由与参数 | go/internal/web/article_handlers.go | 符号:handleArticles |
+| 看稿件数据结构定义 | go/internal/model/model.go | 符号:Article / 符号:ArticleSegment / 符号:ArticlePlan |
+| 看稿件目录约定 | go/internal/dataformat/format.go | 符号:ArticlesDir |
 
 ### A7 配置与构建发布
 
@@ -126,6 +159,10 @@
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
 | 看 Go 与 Python 行为对齐测试 | go/internal/chat/payload_parity_test.go | 文件全文 |
+| 看增量归纳切块 / 游标续传测试 | go/internal/topic/digest_test.go | 文件全文 |
+| 看归纳失败兜底与长会话多块测试 | go/internal/chat/chat_test.go | 符号:TestAskFallsBackWhenFirstChunkFails / 符号:TestAskDigestsLongConversationInMultipleChunks |
+| 看 LoadRange 游标读取测试 | go/internal/store/store_test.go | 符号:TestSessionStoreLoadRangeFollowsSeqCursor |
+| 看 max_tokens 截断重试测试 | go/internal/llm/llm_test.go | 文件全文 |
 | 看 SSE 解析测试 | go/internal/deepseek/stream_test.go | 文件全文 |
 | 看 PoW 求解测试 | go/internal/deepseek/pow_test.go | 文件全文 |
 | 看会话分页测试 | go/internal/web/session_paging_test.go | 文件全文 |
@@ -149,6 +186,7 @@
 | llm | go/internal/llm | LLM 客户端抽象 | MODULES.md#7 |
 | store | go/internal/store | 会话与主题持久化 | MODULES.md#8 |
 | topic | go/internal/topic | 主题文档生成 | MODULES.md#9 |
+| article | go/internal/article | 稿件生成、拆分、批注、改稿、排期 | MODULES.md#9.5 |
 | dataformat | go/internal/dataformat | schema 版本标记 | MODULES.md#10 |
 | config | go/internal/config | 配置加载 | MODULES.md#11 |
 | update / version | go/internal/update, go/internal/version | 版本检查与版本号 | MODULES.md#12 |
@@ -165,7 +203,7 @@
 
 ## 表 E：按文件查（全量覆盖）
 
-> 表 A 按"任务"给入口，本表按"文件"兜底。**任何源文件在本表都有一行**，索引覆盖率 103/103。
+> 表 A 按"任务"给入口，本表按"文件"兜底。**任何扫描范围内的源文件在本表都有一行**，索引覆盖率 108/108（含 `docs/prototype-workspace.html`）。
 
 ### E1 Go 主程序与入口
 
@@ -184,15 +222,29 @@
 | go/internal/web/auth_handlers.go | 注册 / 登录 / 登出 / 当前用户 |
 | go/internal/web/session_handlers.go | 会话详情、分页、标题、置顶、删除 |
 | go/internal/web/chat_handlers.go | `/api/chat` 与 `/v1/responses`（含 SSE） |
+| go/internal/web/llm_handlers.go | `/api/llm/config` 模型配置读写（API Key / Base URL / Model）、`/api/llm/models` 模型列表拉取 |
 | go/internal/web/deepseek_handlers.go | 凭据、账号、登录任务、同步任务 |
 | go/internal/web/version_handlers.go | 版本与更新状态 |
 | go/internal/web/jobs.go | 登录 / 同步后台任务状态管理 |
 | go/internal/web/embed.go | `go:embed` 内嵌前端资源 |
 | go/internal/web/index.html | 前端页面骨架（内嵌资源源文件） |
-| go/internal/web/assets/app.js | 前端交互逻辑 |
-| go/internal/web/assets/app.css | 前端样式（含 `.brand-mark` 品牌标记） |
+| go/internal/web/assets/js/state.js | 前端全局状态与 DOM 元素缓存（`state` / `elements`） |
+| go/internal/web/assets/js/core.js | 启动、认证、基础工具（`boot` / `onAuthSubmit` / `apiFetch` / `onSubmit`） |
+| go/internal/web/assets/js/sessions.js | 会话列表、分组、加载与会话菜单（`refreshSessions` / `renderSessions` / `onSessionMenuAction`） |
+| go/internal/web/assets/js/chat.js | 消息渲染、Markdown、导航、主题面板与会话增删改（`renderMarkdown` / `renderTopic` / `appendMessages`） |
+| go/internal/web/assets/js/deepseek.js | DeepSeek 账号、登录、凭据与同步任务、LLM 配置（`renderAccountMenu` / `saveLLMConfig` / `pollHistorySync`） |
+| go/internal/web/assets/js/articles.js | 稿件工作台、文章生成拆分、段落批注、排期发布（`renderWorks` / `renderArticleBody` / `renderArticleRail`） |
+| go/internal/web/assets/js/main.js | 入口调用（`boot()`），必须最后加载 |
+| go/internal/web/assets/css/base.css | 全局变量、基础重置、滚动条（含 `.brand-mark` 品牌标记） |
+| go/internal/web/assets/css/layout.css | 页面骨架、侧边导航、稿件列表与表单 |
+| go/internal/web/assets/css/article.css | 文章视图、改稿子会话、批注与模态框基础 |
+| go/internal/web/assets/css/sidebar.css | 侧边栏、账号菜单、会话项、聊天/主题面板骨架 |
+| go/internal/web/assets/css/chat.css | 引导卡片、消息气泡、Markdown 渲染、输入区 |
+| go/internal/web/assets/css/topic.css | 主题面板、大纲树、模态框与表单按钮 |
+| go/internal/web/assets/css/responsive.css | 响应式断点（1080px / 920px） |
 | go/internal/web/auth_handlers_test.go | 认证接口测试 |
 | go/internal/web/chat_handlers_test.go | 聊天接口测试 |
+| go/internal/web/llm_handlers_test.go | 模型配置接口测试（鉴权 / 保存 / 持久化 / 清除） |
 | go/internal/web/deepseek_handlers_test.go | DeepSeek 接口测试 |
 | go/internal/web/version_handlers_test.go | 版本接口测试 |
 | go/internal/web/session_paging_test.go | 会话分页测试 |
@@ -202,8 +254,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| go/internal/chat/chat.go | 提问编排：上下文窗口、主题联动、降级兜底 |
-| go/internal/chat/chat_test.go | 提问编排测试 |
+| go/internal/chat/chat.go | 提问编排：上下文窗口、主题联动、DeepSeek 单链路（无付费兜底） |
+| go/internal/chat/chat_test.go | 提问编排测试（含增量归纳失败兜底、跨批续传、长会话多块、超长消息切分） |
 | go/internal/chat/payload_parity_test.go | Go 与 Python 请求载荷对齐测试 |
 | go/internal/auth/auth.go | 用户名 / 密码校验与哈希 |
 | go/internal/model/model.go | 核心数据模型：消息、大纲节点、主题文档、会话记录 |
@@ -238,11 +290,14 @@
 
 | 文件 | 职责 |
 |---|---|
-| go/internal/store/session_store.go | 会话分片读写、分页、缓存、owner 隔离 |
+| go/internal/store/session_store.go | 会话元数据、分页、追加、标题/置顶/删除等对外 API |
+| go/internal/store/session_segment.go | 分片文件读写、段名解析、meta 读写等底层 IO |
 | go/internal/store/topic_store.go | 主题文档读写与 Markdown 渲染 |
+| go/internal/store/article_store.go | 稿件读写、按 owner 目录隔离、缓存 |
+| go/internal/store/llm_config_store.go | LLM 模型配置（`llm_config.json`）读写与清除 |
 | go/internal/store/notify_store.go | 启动通知去重记录 |
 | go/internal/store/timeutil.go | 时间戳解析、排序键、最近活动时间 |
-| go/internal/store/store_test.go | 存储层测试 |
+| go/internal/store/store_test.go | 存储层测试（会话往返、owner 隔离、LoadRange 游标读取） |
 | go/internal/store/notify_store_test.go | 通知存储测试 |
 | go/internal/store/timeutil_test.go | 时间工具测试 |
 
@@ -250,19 +305,29 @@
 
 | 文件 | 职责 |
 |---|---|
-| go/internal/topic/updater.go | 依据对话增量刷新主题文档 |
+| go/internal/topic/updater.go | 依据对话增量刷新主题文档（全量路径，同步导入用） |
+| go/internal/topic/digest.go | 增量分块归纳：切块、按块调用、按块推进 digested_seq |
 | go/internal/topic/outline.go | 大纲合并、建议引擎、概念子节点 |
 | go/internal/topic/concepts.go | 概念词典与展示顺序（领域业务数据） |
 | go/internal/topic/prompt.go | 主题摘要 / 精炼提示词构造 |
 | go/internal/topic/updater_test.go | 主题更新测试 |
+| go/internal/topic/digest_test.go | 增量归纳测试：切块预算、游标续传、失败保留已成功块 |
 | go/internal/responses/responses.go | OpenAI Responses API 兼容：请求解析、SSE、id 编解码 |
 | go/internal/responses/responses_test.go | Responses 兼容层测试 |
 | go/internal/llm/llm.go | LLM 客户端接口、OpenAI 兼容实现、Demo 实现 |
+| go/internal/llm/llm_test.go | LLM 客户端测试：截断后 max_tokens 翻倍重试、封顶与默认值 |
 | go/internal/dataformat/format.go | schema 版本标记读写与旧格式检测 |
 | go/internal/config/config.go | `.env` 与环境变量加载 |
 | go/internal/update/update.go | GitHub 版本检查与缓存 |
 | go/internal/update/update_test.go | 版本检查测试 |
 | go/internal/version/version.go | 版本号变量（构建时 ldflags 注入） |
+
+### E6.5 article
+
+| 文件 | 职责 |
+|---|---|
+| go/internal/article/article.go | 稿件生成、拆分、段落更新、排期、改稿子会话、Markdown 导出 |
+| go/internal/article/article_test.go | 归纳映射、段落构建、Markdown 导出测试 |
 
 ### E7 pow-solver
 
@@ -324,6 +389,12 @@
 | go/build.sh | 交叉编译、macOS `.app` 组装、Windows 图标资源 |
 | release.sh | 发版：测试、README 版本同步、打 tag、推送 |
 
+### E11 设计文档与原型
+
+| 文件 | 职责 |
+|---|---|
+| docs/prototype-workspace.html | 工作台交互原型：会话右栏分场景、单会话多稿件、改稿子会话、段落批注与 Markdown 正文 |
+
 ---
 
 ## 表 D：按问题类型查
@@ -336,5 +407,11 @@
 | 术语（会话、主题、schema、续写） | GLOSSARY.md |
 | 模块边界与依赖 | MODULES.md |
 | 知识库怎么维护、锚点怎么写 | KB_DESIGN.md |
+| 产品需求基线（功能 / 数据模型 / 接口 / 验收） | docs/需求文档.md |
+| 技术设计基线（分层 / 模块 / 关键流程） | docs/设计文档.md |
+| 工作台交互原型（会话右栏 / 稿件拆分 / 改稿子会话 / 段落批注 / Markdown 正文） | docs/prototype-workspace.html（符号:boot / loadSessions / ensureSessionDetail / applyDetail / flattenOutline / fallbackSummary / buildSegments / renderRail / bindRailCommon / regenDoc / renderSubChat / renderArticleBody / renderArticleRail / articleMarkdown） |
+| 原型对接本地主程序真实数据（会话列表 / 会话详情 / outline 展平 / localStorage 稿件持久化） | docs/prototype-workspace.html（符号:API_BASE / loadSessions / ensureSessionDetail / applyDetail / flattenOutline / fallbackSummary / demandTitle / loadArticles / persistArticles） |
+| 左侧会话列表按时间分组（今天 / 昨天 / 最近 7 天 / 最近 30 天 / 更早） | docs/prototype-workspace.html（符号:renderSidebar / sessionGroups / dayKey） |
+| 稿件与排期工作台（生成 / 拆分 / 段落批注 / 改稿子会话 / 排期发布） | go/internal/article/article.go（符号:Service） | go/internal/web/article_handlers.go（符号:handleArticles） | go/internal/web/assets/js/articles.js（符号:renderWorks / renderArticleBody / renderArticleRail） |
 
 > 维护约定：新增文件补表 A/B；改符号名后跑 `python3 tools/kb_sync.py --update && python3 tools/kb_sync.py --verify`。

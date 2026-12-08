@@ -14,6 +14,7 @@ func newTestServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
+	server.chatAnswerer = newStubAnswerer()
 	return server
 }
 

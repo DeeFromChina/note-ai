@@ -70,6 +70,72 @@ func TestSessionStoreVisibility(t *testing.T) {
 	}
 }
 
+func TestSessionStoreLoadRangeFollowsSeqCursor(t *testing.T) {
+	dir := t.TempDir()
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "local"
+	title := "增量读取"
+	updatedAt := model.UTCNowISO()
+	messages := []model.ChatMessage{
+		{Role: "user", Content: "第一问", CreatedAt: "2026-11-26T10:00:00+00:00"},
+		{Role: "assistant", Content: "第一答", CreatedAt: "2026-11-26T10:00:01+00:00"},
+		{Role: "user", Content: "第二问", CreatedAt: "2026-11-26T10:00:02+00:00"},
+		{Role: "assistant", Content: "第二答", CreatedAt: "2026-11-26T10:00:03+00:00"},
+	}
+	if _, err := sessions.Save("session-range", messages, &title, &owner, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if last := sessions.LastSeq("session-range"); last != 4 {
+		t.Fatalf("last seq: got %d want 4", last)
+	}
+
+	records, err := sessions.LoadRange("session-range", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 {
+		t.Fatalf("full range: got %d want 4", len(records))
+	}
+	for index, record := range records {
+		if record.Seq != int64(index+1) {
+			t.Errorf("record %d seq: got %d want %d", index, record.Seq, index+1)
+		}
+	}
+
+	tail, err := sessions.LoadRange("session-range", 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tail) != 2 || tail[0].Seq != 3 || tail[0].Content != "第二问" {
+		t.Fatalf("tail range should start after seq 2, got %+v", tail)
+	}
+
+	limited, err := sessions.LoadRange("session-range", 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited) != 2 || limited[1].Seq != 2 {
+		t.Fatalf("limit should cap the batch, got %+v", limited)
+	}
+}
+
+func TestSessionStoreLoadRangeUnknownSession(t *testing.T) {
+	dir := t.TempDir()
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.LoadRange("missing-session", 0, 10); err == nil {
+		t.Fatal("expected error for unknown session")
+	}
+	if last := sessions.LastSeq("missing-session"); last != 0 {
+		t.Fatalf("last seq for unknown session: got %d want 0", last)
+	}
+}
+
 func TestTopicMarkdownMatchesPythonShape(t *testing.T) {
 	doc := model.TopicDocument{
 		Title:    "示例主题",

@@ -1,0 +1,359 @@
+.guide-card,
+.topic-card {
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+}
+
+.guide-card {
+  padding: 24px;
+  margin-top: 24px;
+}
+
+.guide-card h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.guide-header p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 13px;
+}
+
+.guide-narrow-hint {
+  display: none;
+  margin-top: 8px !important;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent) !important;
+}
+
+.guide-steps {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.guide-steps li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.guide-step-index {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.guide-steps strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.guide-steps p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.guide-steps kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--panel-border);
+  background: var(--bg-soft);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.guide-section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.guide-section h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.guide-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-list li {
+  position: relative;
+  padding-left: 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.guide-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.guide-list span {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 22px;
+  scroll-margin-top: 18px;
+}
+
+.message-role {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.message-actions {
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.message:hover .message-actions,
+.message:focus-within .message-actions {
+  opacity: 1;
+}
+
+.message-copy {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.message-copy:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.message-copy.copied {
+  color: var(--accent);
+}
+
+.message-bubble {
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.message-bubble.markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.message.user {
+  align-items: flex-end;
+}
+
+.message.user .message-role {
+  display: none;
+}
+
+.message.user .message-bubble {
+  max-width: 82%;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.message.assistant .message-bubble {
+  max-width: 100%;
+}
+
+.message-bubble.markdown p {
+  margin: 0 0 10px;
+}
+
+.message-bubble.markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.message-bubble.markdown h3,
+.message-bubble.markdown h4,
+.message-bubble.markdown h5,
+.message-bubble.markdown h6 {
+  margin: 16px 0 8px;
+  font-size: 1.02em;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.message-bubble.markdown h3:first-child {
+  margin-top: 0;
+}
+
+.message-bubble.markdown ul,
+.message-bubble.markdown ol {
+  margin: 0 0 10px;
+  padding-left: 22px;
+}
+
+.message-bubble.markdown li {
+  margin: 4px 0;
+}
+
+.message-bubble.markdown pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  border: 1px solid var(--panel-border);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.message-bubble.markdown code {
+  font-family: "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-soft);
+}
+
+.message-bubble.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.message-bubble.markdown blockquote {
+  margin: 10px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.message-bubble.markdown hr {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--panel-border);
+}
+
+.message-bubble.markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.composer {
+  margin: 0 28px 20px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  box-shadow: 0 2px 10px rgba(31, 34, 41, 0.04);
+  width: calc(100% - 56px);
+  max-width: 780px;
+  align-self: center;
+  transition: border-color 160ms ease;
+}
+
+.composer:focus-within {
+  border-color: rgba(77, 107, 254, 0.45);
+}
+
+.composer-label {
+  display: none;
+}
+
+#message-input {
+  width: 100%;
+  min-height: 28px;
+  max-height: 180px;
+  resize: none;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+#message-input::placeholder {
+  color: #b4b9c2;
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+#status-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#send-button {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  background: var(--accent);
+  transition: background 160ms ease, opacity 160ms ease;
+}
+
+#send-button:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+#send-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
