@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	KindThinking = "thinking"
-	KindResponse = "response"
+	KindThinking  = "thinking"
+	KindSearch    = "search"
+	KindAuxiliary = "auxiliary"
+	KindResponse  = "response"
 )
 
 type StreamDelta struct {
@@ -363,8 +365,14 @@ func normalizeKind(fragmentType string) string {
 	switch strings.ToUpper(strings.TrimSpace(fragmentType)) {
 	case "THINK", "THINKING", "REASONING":
 		return KindThinking
-	default:
+	case "SEARCH", "SEARCH_RESULT", "WEB_SEARCH":
+		return KindSearch
+	case "RESPONSE":
 		return KindResponse
+	case "":
+		return KindResponse
+	default:
+		return KindAuxiliary
 	}
 }
 

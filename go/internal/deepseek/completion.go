@@ -13,12 +13,16 @@ import (
 )
 
 const (
-	continuePath         = "/api/v0/chat/continue"
-	maxContinueAttempts  = 5
-	maxRetries           = 3
-	completionModelType  = ""
-	defaultSearchEnabled = false
+	continuePath        = "/api/v0/chat/continue"
+	maxContinueAttempts = 5
+	maxRetries          = 3
+	completionModelType = ""
 )
+
+type CompletionOptions struct {
+	ThinkingEnabled bool
+	SearchEnabled   bool
+}
 
 type CompletionResult struct {
 	Content       string
@@ -108,7 +112,7 @@ func (c *Client) streamRequest(path string, body any, extraHeaders map[string]st
 	return resp.Body, resp.Header.Get("Content-Type"), nil
 }
 
-func (c *Client) streamCompletion(prompt string, chatSessionID *string, parentMessageID *int64, meta *StreamMetadata, emit func(StreamDelta)) error {
+func (c *Client) streamCompletion(prompt string, chatSessionID *string, parentMessageID *int64, options CompletionOptions, meta *StreamMetadata, emit func(StreamDelta)) error {
 	header, err := c.powHeader(completionPath)
 	if err != nil {
 		return err
@@ -120,8 +124,8 @@ func (c *Client) streamCompletion(prompt string, chatSessionID *string, parentMe
 		"preempt":           false,
 		"prompt":            prompt,
 		"ref_file_ids":      []any{},
-		"search_enabled":    defaultSearchEnabled,
-		"thinking_enabled":  false,
+		"search_enabled":    options.SearchEnabled,
+		"thinking_enabled":  options.ThinkingEnabled,
 		"stream":            true,
 		"meta": map[string]any{
 			"trace_id":         generateTraceID(),
@@ -168,10 +172,41 @@ func (c *Client) streamContinue(chatSessionID string, messageID int64, meta *Str
 	return ParseCompletionStream(reader, meta, emit)
 }
 
-func (c *Client) Complete(prompt string, chatSessionID *string, parentMessageID *int64) (CompletionResult, error) {
+func (c *Client) CompleteStream(prompt string, chatSessionID *string, parentMessageID *int64, options CompletionOptions, emit func(StreamDelta)) (CompletionResult, error) {
+	var lastErr error
+	emitted := false
+	guarded := func(delta StreamDelta) {
+		emitted = true
+		if emit != nil {
+			emit(delta)
+		}
+	}
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		result, err := c.completeOnceWith(prompt, chatSessionID, parentMessageID, options, guarded)
+		if err == nil {
+			return result, nil
+		}
+		var invalid *InvalidChatSessionError
+		if asInvalidChatSession(err, &invalid) {
+			return CompletionResult{}, err
+		}
+		var webErr *WebError
+		if emitted || !asWebError(err, &webErr) || !isRetryable(webErr.Status) || attempt >= maxRetries-1 {
+			return CompletionResult{}, err
+		}
+		lastErr = err
+		time.Sleep(backoffDuration(attempt))
+	}
+	if lastErr != nil {
+		return CompletionResult{}, lastErr
+	}
+	return CompletionResult{}, &WebError{Message: "DeepSeek completion failed"}
+}
+
+func (c *Client) Complete(prompt string, chatSessionID *string, parentMessageID *int64, options CompletionOptions) (CompletionResult, error) {
 	var lastErr error
 	for attempt := 0; attempt < maxRetries; attempt++ {
-		result, err := c.completeOnce(prompt, chatSessionID, parentMessageID)
+		result, err := c.completeOnce(prompt, chatSessionID, parentMessageID, options)
 		if err == nil {
 			return result, nil
 		}
@@ -192,17 +227,27 @@ func (c *Client) Complete(prompt string, chatSessionID *string, parentMessageID 
 	return CompletionResult{}, &WebError{Message: "DeepSeek completion failed"}
 }
 
-func (c *Client) completeOnce(prompt string, chatSessionID *string, parentMessageID *int64) (CompletionResult, error) {
+func (c *Client) completeOnce(prompt string, chatSessionID *string, parentMessageID *int64, options CompletionOptions) (CompletionResult, error) {
+	return c.completeOnceWith(prompt, chatSessionID, parentMessageID, options, nil)
+}
+
+func (c *Client) completeOnceWith(prompt string, chatSessionID *string, parentMessageID *int64, options CompletionOptions, emit func(StreamDelta)) (CompletionResult, error) {
 	meta := &StreamMetadata{}
 	content := strings.Builder{}
 	thinking := strings.Builder{}
 
-	err := c.streamCompletion(prompt, chatSessionID, parentMessageID, meta, func(delta StreamDelta) {
-		if delta.Kind == KindThinking {
+	err := c.streamCompletion(prompt, chatSessionID, parentMessageID, options, meta, func(delta StreamDelta) {
+		switch delta.Kind {
+		case KindThinking:
 			thinking.WriteString(delta.Text)
+		case KindResponse:
+			content.WriteString(delta.Text)
+		default:
 			return
 		}
-		content.WriteString(delta.Text)
+		if emit != nil {
+			emit(delta)
+		}
 	})
 	if err != nil {
 		return CompletionResult{}, err
@@ -227,7 +272,7 @@ func (c *Client) completeOnce(prompt string, chatSessionID *string, parentMessag
 	if sessionID == "" && chatSessionID != nil {
 		sessionID = *chatSessionID
 	}
-	sessionID = c.resumeTruncatedAnswer(sessionID, meta, &content, &thinking)
+	sessionID = c.resumeTruncatedAnswerWith(sessionID, meta, &content, &thinking, emit)
 
 	result := CompletionResult{
 		Content:       cleanDSMLTags(content.String()),
@@ -240,6 +285,10 @@ func (c *Client) completeOnce(prompt string, chatSessionID *string, parentMessag
 }
 
 func (c *Client) resumeTruncatedAnswer(chatSessionID string, meta *StreamMetadata, content, thinking *strings.Builder) string {
+	return c.resumeTruncatedAnswerWith(chatSessionID, meta, content, thinking, nil)
+}
+
+func (c *Client) resumeTruncatedAnswerWith(chatSessionID string, meta *StreamMetadata, content, thinking *strings.Builder, emit func(StreamDelta)) string {
 	attempts := 0
 	for needsContinue(meta) && attempts < maxContinueAttempts {
 		if chatSessionID == "" || meta.MessageID == nil {
@@ -248,11 +297,17 @@ func (c *Client) resumeTruncatedAnswer(chatSessionID string, meta *StreamMetadat
 		attempts++
 		resumeMeta := &StreamMetadata{}
 		err := c.streamContinue(chatSessionID, *meta.MessageID, resumeMeta, func(delta StreamDelta) {
-			if delta.Kind == KindThinking {
+			switch delta.Kind {
+			case KindThinking:
 				thinking.WriteString(delta.Text)
+			case KindResponse:
+				content.WriteString(delta.Text)
+			default:
 				return
 			}
-			content.WriteString(delta.Text)
+			if emit != nil {
+				emit(delta)
+			}
 		})
 		if err != nil {
 			var invalid *InvalidChatSessionError

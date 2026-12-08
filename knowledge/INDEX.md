@@ -46,6 +46,8 @@
 | 看会话删除 | go/internal/web/session_handlers.go | 符号:handleSessionDelete |
 | 看分页参数怎么解析 | go/internal/web/session_handlers.go | 符号:pageLimit / 符号:pageBeforeSeq |
 | 看聊天接口 | go/internal/web/chat_handlers.go | 符号:handleChat |
+| 看聊天接口 SSE 流式输出 | go/internal/web/chat_handlers.go | 符号:streamChat |
+| 看思考/联网开关如何解析 | go/internal/web/chat_handlers.go | 符号:chatOptionsFromPayload |
 | 看 Responses 兼容接口 | go/internal/web/chat_handlers.go | 符号:handleResponses |
 | 看模型配置（API Key / Base URL / 超时 / 输出上限）读写接口 | go/internal/web/llm_handlers.go | 符号:handleLLMConfig |
 | 看模型列表自动获取接口 | go/internal/web/llm_handlers.go | 符号:handleLLMModels |
@@ -62,6 +64,7 @@
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
 | 看一次提问的完整处理 | go/internal/chat/chat.go | 符号:Service.Ask |
+| 看流式提问与回调 | go/internal/chat/chat.go | 符号:Service.AskStream / 符号:StreamCallbacks |
 | 看上下文窗口怎么截断 | go/internal/chat/chat.go | 符号:contextMessageWindow |
 | 看系统提示词怎么构造 | go/internal/chat/chat.go | 符号:buildSystemPrompt |
 | 看 LLM 抽象与 OpenAI 实现 | go/internal/llm/llm.go | 符号:Client |
@@ -75,6 +78,7 @@
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
 | 看补全请求主流程（含重试） | go/internal/deepseek/completion.go | 符号:Complete |
+| 看思考/联网开关参数定义 | go/internal/deepseek/completion.go | 符号:CompletionOptions |
 | 看单次请求与流式接收 | go/internal/deepseek/completion.go | 符号:completeOnce |
 | 看回答被截断后如何续写 | go/internal/deepseek/completion.go | 符号:resumeTruncatedAnswer |
 | 看是否需要续写的判定 | go/internal/deepseek/completion.go | 符号:needsContinue |
@@ -231,7 +235,7 @@
 | go/internal/web/assets/js/state.js | 前端全局状态与 DOM 元素缓存（`state` / `elements`） |
 | go/internal/web/assets/js/core.js | 启动、认证、基础工具（`boot` / `onAuthSubmit` / `apiFetch` / `onSubmit`） |
 | go/internal/web/assets/js/sessions.js | 会话列表、分组、加载与会话菜单（`refreshSessions` / `renderSessions` / `onSessionMenuAction`） |
-| go/internal/web/assets/js/chat.js | 消息渲染、Markdown、导航、主题面板与会话增删改（`renderMarkdown` / `renderTopic` / `appendMessages`） |
+| go/internal/web/assets/js/chat.js | 消息渲染、Markdown（含表格与嵌套列表）、思考过程分段、导航、主题面板与会话增删改（`renderMarkdown` / `renderTable` / `splitTableRow` / `isTableSeparator` / `formatInline` / `splitThinking` / `renderThinking` / `renderTopic` / `appendMessages`） |
 | go/internal/web/assets/js/deepseek.js | DeepSeek 账号、登录、凭据与同步任务、LLM 配置（`renderAccountMenu` / `saveLLMConfig` / `pollHistorySync`） |
 | go/internal/web/assets/js/articles.js | 稿件工作台、文章生成拆分、段落批注、排期发布（`renderWorks` / `renderArticleBody` / `renderArticleRail`） |
 | go/internal/web/assets/js/main.js | 入口调用（`boot()`），必须最后加载 |

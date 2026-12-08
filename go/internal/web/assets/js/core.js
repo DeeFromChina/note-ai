@@ -1,6 +1,53 @@
 async function boot() {
   bindEvents();
+  loadChatToggles();
   await resolveSession();
+}
+
+const CHAT_TOGGLE_KEYS = {
+  thinking: "note-ai.chat.thinking",
+  search: "note-ai.chat.search",
+};
+
+function readStoredFlag(key) {
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch (error) {
+    return false;
+  }
+}
+
+function writeStoredFlag(key, value) {
+  try {
+    window.localStorage.setItem(key, value ? "1" : "0");
+  } catch (error) {
+    // storage may be unavailable in private mode; toggles still work per session
+  }
+}
+
+function applyChatToggle(kind) {
+  const enabled = kind === "thinking" ? state.thinkingEnabled : state.searchEnabled;
+  const button = kind === "thinking" ? elements.toggleThinking : elements.toggleSearch;
+  if (!button) return;
+  button.setAttribute("aria-pressed", enabled ? "true" : "false");
+}
+
+function setChatToggle(kind, enabled) {
+  if (kind === "thinking") {
+    state.thinkingEnabled = enabled;
+    writeStoredFlag(CHAT_TOGGLE_KEYS.thinking, enabled);
+  } else {
+    state.searchEnabled = enabled;
+    writeStoredFlag(CHAT_TOGGLE_KEYS.search, enabled);
+  }
+  applyChatToggle(kind);
+}
+
+function loadChatToggles() {
+  state.thinkingEnabled = readStoredFlag(CHAT_TOGGLE_KEYS.thinking);
+  state.searchEnabled = readStoredFlag(CHAT_TOGGLE_KEYS.search);
+  applyChatToggle("thinking");
+  applyChatToggle("search");
 }
 
 async function resolveSession() {
@@ -113,6 +160,8 @@ function bindEvents() {
   elements.topicExpandButton.addEventListener("click", () => setTopicCollapsed(false));
   elements.composerForm.addEventListener("submit", onSubmit);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
+  elements.toggleThinking.addEventListener("click", () => setChatToggle("thinking", !state.thinkingEnabled));
+  elements.toggleSearch.addEventListener("click", () => setChatToggle("search", !state.searchEnabled));
   elements.chatStream.addEventListener("scroll", () => updateActiveQuestion(false), { passive: true });
   elements.newSessionButton.addEventListener("click", () => {
     createFreshSession();
@@ -271,7 +320,11 @@ async function onSubmit(event) {
   const pendingMessage = { role: "user", content: message };
   appendMessages([pendingMessage], { reset: false });
   elements.messageInput.value = "";
-  setBusy(true, "正在生成回答并更新主题文档...");
+  setBusy(true, "正在生成回答...");
+
+  const stream = startStreamingMessage();
+  let answer = "";
+  let settled = false;
 
   try {
     const response = await apiFetch("/api/chat", {
@@ -280,18 +333,63 @@ async function onSubmit(event) {
       body: JSON.stringify({
         session_id: state.currentSessionId,
         message,
+        stream: true,
+        thinking: state.thinkingEnabled,
+        search: state.searchEnabled,
       }),
     });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "请求失败");
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || "请求失败");
+    }
 
-    state.currentSessionId = payload.session_id;
-    renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
-    appendMessages([{ role: "assistant", content: payload.answer }], { reset: false });
-    renderTopic(payload.topic_document);
-    setBusy(false, payload.topic_degraded ? "回答完成（本轮归纳未完全成功，已保存已完成的部分）" : "文档已更新");
-    refreshSessions().catch(() => {});
+    await readEventStream(response, (name, data) => {
+      if (name === "session") {
+        if (data && data.session_id) state.currentSessionId = data.session_id;
+        return;
+      }
+      if (name === "thinking") {
+        const text = String((data && data.text) || "");
+        stream.appendThinking(text);
+        return;
+      }
+      if (name === "delta") {
+        const text = String((data && data.text) || "");
+        answer += text;
+        stream.append(text);
+        return;
+      }
+      if (name === "answer") {
+        answer = String((data && data.answer) || answer);
+        if (data && data.session_id) state.currentSessionId = data.session_id;
+        stream.finish(answer);
+        setBusy(true, "正在整理主题文档...");
+        return;
+      }
+      if (name === "error") {
+        throw new Error((data && data.error) || "生成失败");
+      }
+      if (name === "done") {
+        settled = true;
+        const payload = data || {};
+        state.currentSessionId = payload.session_id || state.currentSessionId;
+        renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
+        stream.finish(payload.answer || answer);
+        renderTopic(payload.topic_document);
+        setBusy(false, payload.topic_degraded ? "回答完成（本轮归纳未完全成功，已保存已完成的部分）" : "文档已更新");
+        refreshSessions().catch(() => {});
+      }
+    });
+
+    if (!settled) {
+      throw new Error("连接已中断，请重试");
+    }
   } catch (error) {
+    if ((stream.hasContent() || stream.hasThinking()) && !settled) {
+      stream.finish();
+    } else if (!settled) {
+      stream.remove();
+    }
     setBusy(false, error.message || "生成失败");
   }
 }

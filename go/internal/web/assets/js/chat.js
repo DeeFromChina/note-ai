@@ -129,10 +129,155 @@ function renderMessage(message) {
   bubble.classList.add("markdown");
   bubble.innerHTML = renderMarkdown(message.content);
 
-  const rawText = String(message.content || "");
-  const copyButton = node.querySelector(".message-copy");
-  copyButton.addEventListener("click", () => copyMessage(copyButton, rawText));
+  bindMessageCopy(node, () => String(message.content || ""));
   return node;
+}
+
+function bindMessageCopy(node, getContent) {
+  const copyButton = node.querySelector(".message-copy");
+  copyButton.onclick = () => copyMessage(copyButton, getContent());
+}
+
+function bindThinkingToggle(node) {
+  const block = node.querySelector(".thinking-block");
+  const toggle = block.querySelector(".thinking-toggle");
+  toggle.onclick = () => {
+    const expanded = block.classList.toggle("expanded");
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  };
+}
+
+function startStreamingMessage() {
+  const node = elements.messageTemplate.content.firstElementChild.cloneNode(true);
+  node.classList.add("assistant", "streaming");
+  node.querySelector(".message-role").textContent = "Note AI";
+
+  const bubble = node.querySelector(".message-bubble");
+  bubble.classList.add("markdown");
+  const thinkingBlock = node.querySelector(".thinking-block");
+  const thinkingBody = node.querySelector(".thinking-body");
+  const thinkingToggle = node.querySelector(".thinking-toggle");
+  bindThinkingToggle(node);
+
+  if (elements.chatStream.querySelector(".guide-card")) {
+    elements.chatStream.innerHTML = "";
+  }
+  elements.chatStream.appendChild(node);
+  elements.chatStream.scrollTop = elements.chatStream.scrollHeight;
+
+  let content = "";
+  let thinking = "";
+  let frame = 0;
+
+  const scrollToBottom = () => {
+    elements.chatStream.scrollTop = elements.chatStream.scrollHeight;
+  };
+
+  const paint = () => {
+    frame = 0;
+    bubble.innerHTML = renderMarkdown(content);
+    if (thinking) {
+      thinkingBody.innerHTML = renderThinking(thinking);
+    }
+    scrollToBottom();
+  };
+  const schedule = () => {
+    if (frame) return;
+    frame = window.requestAnimationFrame(paint);
+  };
+
+  const setThinkingExpanded = (expanded) => {
+    thinkingBlock.classList.toggle("expanded", expanded);
+    thinkingToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  };
+
+  bindMessageCopy(node, () => content);
+
+  return {
+    append(text) {
+      if (!text) return;
+      if (!content && thinkingBlock.classList.contains("expanded")) {
+        setThinkingExpanded(false);
+      }
+      content += text;
+      schedule();
+    },
+    appendThinking(text) {
+      if (!text) return;
+      thinking += text;
+      thinkingBlock.hidden = false;
+      if (!thinkingBlock.classList.contains("expanded")) setThinkingExpanded(true);
+      schedule();
+    },
+    set(text) {
+      content = String(text || "");
+      schedule();
+    },
+    hasContent() {
+      return content.trim() !== "";
+    },
+    hasThinking() {
+      return thinking.trim() !== "";
+    },
+    finish(text) {
+      if (typeof text === "string" && text) content = text;
+      node.classList.remove("streaming");
+      if (thinking) thinkingBlock.hidden = false;
+      paint();
+    },
+    remove() {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      node.remove();
+    },
+  };
+}
+
+async function readEventStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let eventName = "message";
+
+  const handleLine = (line) => {
+    if (!line) {
+      eventName = "message";
+      return;
+    }
+    if (line.startsWith("event:")) {
+      eventName = line.slice("event:".length).trim();
+      return;
+    }
+    if (!line.startsWith("data:")) return;
+    const raw = line.slice("data:".length).replace(/^ /, "");
+    if (!raw) return;
+    let data;
+    try {
+      data = JSON.parse(raw);
+    } catch (error) {
+      data = raw;
+    }
+    onEvent(eventName, data);
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index = buffer.indexOf("\n");
+      while (index >= 0) {
+        handleLine(buffer.slice(0, index).replace(/\r$/, ""));
+        buffer = buffer.slice(index + 1);
+        index = buffer.indexOf("\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer) handleLine(buffer.replace(/\r$/, ""));
+  } catch (error) {
+    reader.cancel().catch(() => {});
+    throw error;
+  }
 }
 
 async function copyMessage(button, text) {
@@ -195,32 +340,139 @@ function formatInline(text) {
   );
   output = output.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   output = output.replace(/(^|[^A-Za-z0-9_*])\*([^*\n]+)\*(?![A-Za-z0-9_*])/g, "$1<em>$2</em>");
+  output = output.replace(/\[reference:(\d+)\]/g, (_, index) => `<sup class="md-ref">${index}</sup>`);
   output = output.replace(/\u0001(\d+)\u0001/g, (_, index) => slots[Number(index)] || "");
   return output;
+}
+
+function splitTableRow(line) {
+  let text = line.trim();
+  if (text.startsWith("|")) text = text.slice(1);
+  if (text.endsWith("|")) text = text.slice(0, -1);
+  return text.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line) {
+  const cells = splitTableRow(line);
+  if (!cells.length) return false;
+  return cells.every((cell) => /^:?-{1,}:?$/.test(cell.replace(/\s+/g, "")));
+}
+
+function tableAligns(line) {
+  return splitTableRow(line).map((cell) => {
+    const compact = cell.replace(/\s+/g, "");
+    const left = compact.startsWith(":");
+    const right = compact.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    if (left) return "left";
+    return "";
+  });
+}
+
+function splitThinking(text) {
+  const normalized = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const sentences = [];
+  let buffer = "";
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === "\n") {
+      if (buffer.trim()) sentences.push(buffer.trim());
+      buffer = "";
+      continue;
+    }
+    buffer += char;
+    if ("。！？；".includes(char)) {
+      sentences.push(buffer.trim());
+      buffer = "";
+      continue;
+    }
+    if (".!?;".includes(char)) {
+      const next = normalized[index + 1];
+      if (!next || next === " " || next === "\n") {
+        sentences.push(buffer.trim());
+        buffer = "";
+      }
+    }
+  }
+  if (buffer.trim()) sentences.push(buffer.trim());
+
+  const segments = [];
+  let current = "";
+  for (const sentence of sentences) {
+    current += sentence;
+    if (current.length >= 80) {
+      segments.push(current);
+      current = "";
+    }
+  }
+  if (current) segments.push(current);
+  return segments;
+}
+
+function renderThinking(text) {
+  const segments = splitThinking(text);
+  if (!segments.length) return "";
+  return segments.map((segment) => `<p>${formatInline(escapeHtml(segment))}</p>`).join("");
+}
+
+function renderTable(headerLine, alignLine, bodyLines) {
+  const header = splitTableRow(headerLine);
+  const aligns = tableAligns(alignLine);
+  const alignAttr = (index) => (aligns[index] ? ` style="text-align:${aligns[index]}"` : "");
+  const parts = [`<table class="md-table"><thead><tr>`];
+  header.forEach((cell, index) => {
+    parts.push(`<th${alignAttr(index)}>${formatInline(cell)}</th>`);
+  });
+  parts.push("</tr></thead><tbody>");
+  for (const line of bodyLines) {
+    const cells = splitTableRow(line);
+    parts.push("<tr>");
+    for (let index = 0; index < header.length; index += 1) {
+      parts.push(`<td${alignAttr(index)}>${formatInline(cells[index] || "")}</td>`);
+    }
+    parts.push("</tr>");
+  }
+  parts.push("</tbody></table>");
+  return parts.join("");
 }
 
 function renderMarkdown(text) {
   const lines = escapeHtml(String(text || "")).split("\n");
   const html = [];
-  let listTag = null;
+  const listStack = [];
   let inCode = false;
   const codeLines = [];
 
-  const closeList = () => {
-    if (listTag) {
-      html.push(`</${listTag}>`);
-      listTag = null;
-    }
+  const popFrame = () => {
+    const frame = listStack.pop();
+    if (frame.open) html.push("</li>");
+    html.push(`</${frame.tag}>`);
   };
-  const openList = (tag) => {
-    if (listTag !== tag) {
-      closeList();
+  const closeList = () => {
+    while (listStack.length) popFrame();
+  };
+  const startItem = (tag, indent, content) => {
+    while (listStack.length && listStack[listStack.length - 1].indent > indent) popFrame();
+    const top = listStack[listStack.length - 1];
+    if (top && top.indent === indent) {
+      if (top.tag === tag) {
+        if (top.open) html.push("</li>");
+      } else {
+        popFrame();
+        html.push(`<${tag}>`);
+        listStack.push({ tag, indent, open: false });
+      }
+    } else {
       html.push(`<${tag}>`);
-      listTag = tag;
+      listStack.push({ tag, indent, open: false });
     }
+    html.push(`<li>${formatInline(content)}`);
+    listStack[listStack.length - 1].open = true;
   };
 
-  for (const raw of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index];
     const line = raw.replace(/\s+$/, "");
     if (/^```/.test(line.trim())) {
       if (inCode) {
@@ -259,16 +511,28 @@ function renderMarkdown(text) {
       html.push(`<blockquote>${formatInline(quote[1])}</blockquote>`);
       continue;
     }
-    const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
-    if (bullet) {
-      openList("ul");
-      html.push(`<li>${formatInline(bullet[1])}</li>`);
+    if (line.includes("|") && index + 1 < lines.length && isTableSeparator(lines[index + 1])) {
+      closeList();
+      const bodyLines = [];
+      let cursor = index + 2;
+      while (cursor < lines.length && lines[cursor].includes("|") && lines[cursor].trim()) {
+        bodyLines.push(lines[cursor]);
+        cursor += 1;
+      }
+      html.push(renderTable(line, lines[index + 1], bodyLines));
+      index = cursor - 1;
       continue;
     }
-    const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    const bullet = line.match(/^(\s*)[-*+]\s+(.+)$/);
+    if (bullet) {
+      const indent = bullet[1].replace(/\t/g, "  ").length;
+      startItem("ul", indent, bullet[2]);
+      continue;
+    }
+    const numbered = line.match(/^(\s*)\d+[.)]\s+(.+)$/);
     if (numbered) {
-      openList("ol");
-      html.push(`<li>${formatInline(numbered[1])}</li>`);
+      const indent = numbered[1].replace(/\t/g, "  ").length;
+      startItem("ol", indent, numbered[2]);
       continue;
     }
     closeList();

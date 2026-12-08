@@ -39,7 +39,15 @@ func NewSessionManager(client *Client, linkStore *LinkStore) *SessionManager {
 	}
 }
 
-func (m *SessionManager) Ask(localSessionID, question string, history []model.ChatMessage, recap string) (DeepSeekReply, error) {
+func (m *SessionManager) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions) (DeepSeekReply, error) {
+	return m.ask(localSessionID, question, history, recap, options, nil)
+}
+
+func (m *SessionManager) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
+	return m.ask(localSessionID, question, history, recap, options, emit)
+}
+
+func (m *SessionManager) ask(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return DeepSeekReply{}, errors.New("question cannot be empty")
@@ -50,7 +58,7 @@ func (m *SessionManager) Ask(localSessionID, question string, history []model.Ch
 
 	link, ok := m.linkStore.Get(localSessionID)
 	if !ok {
-		return m.startGeneration(localSessionID, question, history, recap, 1)
+		return m.startGeneration(localSessionID, question, history, recap, 1, options, emit)
 	}
 
 	var chatSessionID *string
@@ -59,11 +67,11 @@ func (m *SessionManager) Ask(localSessionID, question string, history []model.Ch
 		chatSessionID = &value
 	}
 
-	result, err := m.client.Complete(question, chatSessionID, link.ParentMessageID)
+	result, err := m.client.CompleteStream(question, chatSessionID, link.ParentMessageID, options, emit)
 	if err != nil {
 		var invalid *InvalidChatSessionError
 		if asInvalidChatSession(err, &invalid) {
-			return m.startGeneration(localSessionID, question, history, recap, link.Generation+1)
+			return m.startGeneration(localSessionID, question, history, recap, link.Generation+1, options, emit)
 		}
 		return DeepSeekReply{}, err
 	}
@@ -90,7 +98,7 @@ func (m *SessionManager) Ask(localSessionID, question string, history []model.Ch
 	}, nil
 }
 
-func (m *SessionManager) startGeneration(localSessionID, question string, history []model.ChatMessage, recap string, generation int) (DeepSeekReply, error) {
+func (m *SessionManager) startGeneration(localSessionID, question string, history []model.ChatMessage, recap string, generation int, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
 	prompt := buildSeedPrompt(recap, history, question, m.maxHistoryChars, m.maxRecapChars)
 
 	var lastErr error
@@ -100,7 +108,7 @@ func (m *SessionManager) startGeneration(localSessionID, question string, histor
 			return DeepSeekReply{}, err
 		}
 		value := chatSessionID
-		result, err := m.client.Complete(prompt, &value, nil)
+		result, err := m.client.CompleteStream(prompt, &value, nil, options, emit)
 		if err != nil {
 			var invalid *InvalidChatSessionError
 			if asInvalidChatSession(err, &invalid) {

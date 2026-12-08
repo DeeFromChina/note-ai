@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,27 @@ func newStubAnswerer() stubAnswerer {
 	return stubAnswerer{reply: "可以，我们可以继续从场景、风险和下一步建议这几个方向深入。"}
 }
 
-func (s stubAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string) (deepseek.DeepSeekReply, error) {
+func (s stubAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+	return deepseek.DeepSeekReply{Text: s.reply}, nil
+}
+
+type stubStreamingAnswerer struct {
+	reply    string
+	chunks   []string
+	thinking []string
+}
+
+func (s stubStreamingAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+	return deepseek.DeepSeekReply{Text: s.reply}, nil
+}
+
+func (s stubStreamingAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
+	for _, chunk := range s.thinking {
+		emit(deepseek.StreamDelta{Kind: deepseek.KindThinking, Text: chunk})
+	}
+	for _, chunk := range s.chunks {
+		emit(deepseek.StreamDelta{Kind: deepseek.KindResponse, Text: chunk})
+	}
 	return deepseek.DeepSeekReply{Text: s.reply}, nil
 }
 
@@ -102,6 +123,154 @@ func TestChatEndpointReturnsContract(t *testing.T) {
 	if !strings.Contains(markdown, "# ") {
 		t.Error("topic_markdown should contain a markdown heading")
 	}
+}
+
+func TestChatEndpointStreamsSSE(t *testing.T) {
+	server := newTestServer(t)
+	server.settings.SingleUser = true
+	server.chatAnswerer = stubStreamingAnswerer{
+		reply:  "第一段第二段",
+		chunks: []string{"第一段", "第二段"},
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat",
+		strings.NewReader(`{"session_id":"session-sse","message":"聊聊","stream":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", recorder.Code, recorder.Body.String())
+	}
+	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("unexpected content type: %q", contentType)
+	}
+	if !recorder.Flushed {
+		t.Error("streaming response should flush")
+	}
+
+	events := parseSSEEvents(t, recorder.Body.String())
+	if len(events) == 0 {
+		t.Fatal("expected sse events")
+	}
+	if events[0].name != "session" || events[0].data["session_id"] != "session-sse" {
+		t.Fatalf("unexpected first event: %+v", events[0])
+	}
+
+	var deltas []string
+	var answerEvent map[string]any
+	var done map[string]any
+	for _, event := range events {
+		switch event.name {
+		case "delta":
+			text, _ := event.data["text"].(string)
+			deltas = append(deltas, text)
+		case "answer":
+			answerEvent = event.data
+		case "done":
+			done = event.data
+		}
+	}
+	if strings.Join(deltas, "") != "第一段第二段" {
+		t.Errorf("deltas: got %q", strings.Join(deltas, ""))
+	}
+	if answerEvent == nil {
+		t.Fatal("missing answer event")
+	}
+	if answerEvent["answer"] != "第一段第二段" || answerEvent["session_id"] != "session-sse" {
+		t.Errorf("unexpected answer event: %v", answerEvent)
+	}
+	if done == nil {
+		t.Fatal("missing done event")
+	}
+	for _, key := range []string{
+		"session_id", "session_title", "answer", "topic_degraded",
+		"topic_error", "messages", "topic_document", "topic_markdown",
+	} {
+		if _, ok := done[key]; !ok {
+			t.Errorf("done payload missing key %q", key)
+		}
+	}
+	if done["answer"] != "第一段第二段" {
+		t.Errorf("done answer: got %v", done["answer"])
+	}
+}
+
+func TestChatEndpointStreamsThinkingEvents(t *testing.T) {
+	server := newTestServer(t)
+	server.settings.SingleUser = true
+	server.chatAnswerer = stubStreamingAnswerer{
+		reply:    "第一段第二段",
+		chunks:   []string{"第一段", "第二段"},
+		thinking: []string{"先分析", "再推理"},
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat",
+		strings.NewReader(`{"session_id":"session-thinking","message":"聊聊","stream":true,"thinking":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", recorder.Code, recorder.Body.String())
+	}
+
+	events := parseSSEEvents(t, recorder.Body.String())
+	var thinking []string
+	var deltas []string
+	for _, event := range events {
+		switch event.name {
+		case "thinking":
+			text, _ := event.data["text"].(string)
+			thinking = append(thinking, text)
+		case "delta":
+			text, _ := event.data["text"].(string)
+			deltas = append(deltas, text)
+		}
+	}
+	if strings.Join(thinking, "") != "先分析再推理" {
+		t.Errorf("thinking events: got %q", strings.Join(thinking, ""))
+	}
+	if strings.Join(deltas, "") != "第一段第二段" {
+		t.Errorf("deltas: got %q", strings.Join(deltas, ""))
+	}
+}
+
+type sseEvent struct {
+	name string
+	data map[string]any
+}
+
+func parseSSEEvents(t *testing.T, raw string) []sseEvent {
+	t.Helper()
+	events := make([]sseEvent, 0, 4)
+	current := sseEvent{}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimRight(line, "\r")
+		switch {
+		case strings.HasPrefix(line, "event:"):
+			current.name = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+		case strings.HasPrefix(line, "data:"):
+			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if payload == "" {
+				continue
+			}
+			decoded := map[string]any{}
+			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+				t.Fatalf("decode sse data %q: %v", payload, err)
+			}
+			current.data = decoded
+		case line == "":
+			if current.name != "" && current.data != nil {
+				events = append(events, current)
+			}
+			current = sseEvent{}
+		}
+	}
+	if current.name != "" && current.data != nil {
+		events = append(events, current)
+	}
+	return events
 }
 
 func TestChatEndpointGeneratesSessionIDWhenMissing(t *testing.T) {

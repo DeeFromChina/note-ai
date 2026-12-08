@@ -121,3 +121,26 @@ func equalAnyMap(left, right map[string]any) bool {
 	}
 	return true
 }
+
+func TestNormalizeKind(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"THINK", KindThinking},
+		{"thinking", KindThinking},
+		{" Reasoning ", KindThinking},
+		{"SEARCH", KindSearch},
+		{"search_result", KindSearch},
+		{"WEB_SEARCH", KindSearch},
+		{"RESPONSE", KindResponse},
+		{"", KindResponse},
+		{"TIP", KindAuxiliary},
+		{"unknown_fragment", KindAuxiliary},
+	}
+	for _, testCase := range cases {
+		if got := normalizeKind(testCase.input); got != testCase.want {
+			t.Errorf("normalizeKind(%q): got %q want %q", testCase.input, got, testCase.want)
+		}
+	}
+}

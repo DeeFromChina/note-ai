@@ -33,7 +33,35 @@ type Result struct {
 }
 
 type Answerer interface {
-	Ask(localSessionID, question string, history []model.ChatMessage, recap string) (deepseek.DeepSeekReply, error)
+	Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error)
+}
+
+type StreamingAnswerer interface {
+	AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error)
+}
+
+type StreamCallbacks struct {
+	Delta      func(text string)
+	Thinking   func(text string)
+	AnswerDone func(answer string)
+}
+
+func (c StreamCallbacks) emitDelta(text string) {
+	if c.Delta != nil && text != "" {
+		c.Delta(text)
+	}
+}
+
+func (c StreamCallbacks) emitThinking(text string) {
+	if c.Thinking != nil && text != "" {
+		c.Thinking(text)
+	}
+}
+
+func (c StreamCallbacks) emitAnswerDone(answer string) {
+	if c.AnswerDone != nil {
+		c.AnswerDone(answer)
+	}
 }
 
 type ManagerProvider func() Answerer
@@ -80,6 +108,10 @@ const (
 )
 
 func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
+	return s.AskStream(sessionID, question, owner, deepseek.CompletionOptions{}, StreamCallbacks{})
+}
+
+func (s *Service) AskStream(sessionID, question, owner string, options deepseek.CompletionOptions, callbacks StreamCallbacks) (Result, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	question = strings.TrimSpace(question)
 	if sessionID == "" {
@@ -106,11 +138,12 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 	if existingDocument != nil {
 		recap = truncateRunes(store.RenderTopicMarkdown(*existingDocument), recapMaxChars)
 	}
-	reply, err := manager.Ask(sessionID, question, history, recap)
+	reply, err := s.askManager(manager, sessionID, question, history, recap, options, callbacks)
 	if err != nil {
 		return Result{}, err
 	}
 	answer := reply.Text
+	callbacks.emitAnswerDone(answer)
 
 	appended := []model.ChatMessage{model.NewChatMessage("user", question), model.NewChatMessage("assistant", answer)}
 
@@ -157,6 +190,24 @@ func (s *Service) Ask(sessionID, question, owner string) (Result, error) {
 		TopicDegraded:     topicDegraded,
 		TopicError:        topicError,
 	}, nil
+}
+
+func (s *Service) askManager(manager Answerer, sessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, callbacks StreamCallbacks) (deepseek.DeepSeekReply, error) {
+	if callbacks.Delta == nil && callbacks.Thinking == nil {
+		return manager.Ask(sessionID, question, history, recap, options)
+	}
+	streamer, ok := manager.(StreamingAnswerer)
+	if !ok {
+		return manager.Ask(sessionID, question, history, recap, options)
+	}
+	return streamer.AskStream(sessionID, question, history, recap, options, func(delta deepseek.StreamDelta) {
+		switch delta.Kind {
+		case deepseek.KindThinking:
+			callbacks.emitThinking(delta.Text)
+		case deepseek.KindResponse:
+			callbacks.emitDelta(delta.Text)
+		}
+	})
 }
 
 func (s *Service) digestSession(owner, sessionID string, existing *model.TopicDocument, turns int) (model.TopicDocument, bool, error) {

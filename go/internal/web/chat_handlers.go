@@ -39,12 +39,108 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if asBool(payload["stream"]) {
+		s.streamChat(w, r, sessionID, message, user, chatOptionsFromPayload(payload))
+		return
+	}
+
 	result, err := s.llmChat().Ask(sessionID, message, user)
 	if err != nil {
 		s.writeChatError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.chatPayload(result))
+}
+
+func chatOptionsFromPayload(payload map[string]any) deepseek.CompletionOptions {
+	return deepseek.CompletionOptions{
+		ThinkingEnabled: asBool(payload["thinking"]),
+		SearchEnabled:   asBool(payload["search"]),
+	}
+}
+
+func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, sessionID, message, user string, options deepseek.CompletionOptions) {
+	service := s.llmChat()
+	if service == nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": chat.ErrNoDeepSeekCredentials.Error()})
+		return
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		result, err := service.Ask(sessionID, message, user)
+		if err != nil {
+			s.writeChatError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.chatPayload(result))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	writeEvent := func(name string, data map[string]any) bool {
+		encoded, err := responses.RenderSSE(name, data)
+		if err != nil {
+			return true
+		}
+		encoded = append(encoded, '\n')
+		if _, writeErr := w.Write(encoded); writeErr != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	if !writeEvent("session", map[string]any{"session_id": sessionID}) {
+		return
+	}
+
+	closed := false
+	result, err := service.AskStream(sessionID, message, user, options, chat.StreamCallbacks{
+		Thinking: func(text string) {
+			if closed {
+				return
+			}
+			if !writeEvent("thinking", map[string]any{"text": text}) {
+				closed = true
+			}
+		},
+		Delta: func(text string) {
+			if closed {
+				return
+			}
+			if !writeEvent("delta", map[string]any{"text": text}) {
+				closed = true
+			}
+		},
+		AnswerDone: func(answer string) {
+			if closed {
+				return
+			}
+			if !writeEvent("answer", map[string]any{
+				"session_id": sessionID,
+				"answer":     answer,
+			}) {
+				closed = true
+			}
+		},
+	})
+	if err != nil {
+		if !closed {
+			writeEvent("error", map[string]any{"error": err.Error()})
+		}
+		return
+	}
+	if closed {
+		return
+	}
+
+	writeEvent("done", s.chatPayload(result))
 }
 
 func (s *Server) writeChatError(w http.ResponseWriter, err error) {

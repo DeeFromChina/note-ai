@@ -185,7 +185,7 @@ func (s *Service) Create(payload map[string]any) (map[string]any, error) {
 	}
 
 	history, recap := s.splitContext(request)
-	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap)
+	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap, deepseek.CompletionOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (s *Service) Stream(payload map[string]any) ([]streamEvent, error) {
 	}
 
 	history, recap := s.splitContext(request)
-	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap)
+	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap, deepseek.CompletionOptions{})
 	if err != nil {
 		return nil, err
 	}

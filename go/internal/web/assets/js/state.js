@@ -22,6 +22,8 @@ const state = {
   editing: false,
   workFilter: "all",
   articlesLoading: false,
+  thinkingEnabled: false,
+  searchEnabled: false,
 };
 
 const elements = {
@@ -55,6 +57,8 @@ const elements = {
   messageInput: document.getElementById("message-input"),
   statusText: document.getElementById("status-text"),
   sendButton: document.getElementById("send-button"),
+  toggleThinking: document.getElementById("toggle-thinking"),
+  toggleSearch: document.getElementById("toggle-search"),
   topicTitle: document.getElementById("topic-title"),
   topicOverview: document.getElementById("topic-overview"),
   topicOutline: document.getElementById("topic-outline"),

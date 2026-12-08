@@ -17,7 +17,7 @@ type demoAnswerer struct {
 	client llm.Client
 }
 
-func (d demoAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string) (deepseek.DeepSeekReply, error) {
+func (d demoAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
 	text, err := d.client.CreateChatCompletion([]llm.Message{{Role: "user", Content: question}}, 0.5)
 	if err != nil {
 		return deepseek.DeepSeekReply{}, err
@@ -28,6 +28,99 @@ func (d demoAnswerer) Ask(localSessionID, question string, history []model.ChatM
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	return newTestServiceWithDigestClient(t, llm.NewDemoClient())
+}
+
+type streamingAnswerer struct {
+	client llm.Client
+}
+
+func (s streamingAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+	text, err := s.client.CreateChatCompletion([]llm.Message{{Role: "user", Content: question}}, 0.5)
+	if err != nil {
+		return deepseek.DeepSeekReply{}, err
+	}
+	return deepseek.DeepSeekReply{Text: text}, nil
+}
+
+func (s streamingAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
+	reply, err := s.Ask(localSessionID, question, history, recap, options)
+	if err != nil {
+		return deepseek.DeepSeekReply{}, err
+	}
+	for _, chunk := range splitRunes(reply.Text, 3) {
+		emit(deepseek.StreamDelta{Kind: deepseek.KindResponse, Text: chunk})
+	}
+	emit(deepseek.StreamDelta{Kind: deepseek.KindThinking, Text: "内部推理"})
+	return reply, nil
+}
+
+func splitRunes(text string, size int) []string {
+	runes := []rune(text)
+	if size <= 0 {
+		return []string{text}
+	}
+	chunks := make([]string, 0, len(runes)/size+1)
+	for start := 0; start < len(runes); start += size {
+		end := start + size
+		if end > len(runes) {
+			end = len(runes)
+		}
+		chunks = append(chunks, string(runes[start:end]))
+	}
+	return chunks
+}
+
+func TestAskStreamEmitsDeltasAndAnswer(t *testing.T) {
+	service := newTestService(t)
+	streamer := streamingAnswerer{client: llm.NewDemoClient()}
+	service.manager = func() Answerer { return streamer }
+
+	var deltas []string
+	var thinking []string
+	var answerDone string
+	result, err := service.AskStream("session-stream", "随便聊聊", "local", deepseek.CompletionOptions{}, StreamCallbacks{
+		Delta:      func(text string) { deltas = append(deltas, text) },
+		Thinking:   func(text string) { thinking = append(thinking, text) },
+		AnswerDone: func(answer string) { answerDone = answer },
+	})
+	if err != nil {
+		t.Fatalf("ask stream: %v", err)
+	}
+	if len(deltas) == 0 {
+		t.Fatal("expected streamed deltas")
+	}
+	if joined := strings.Join(deltas, ""); joined != result.Answer {
+		t.Errorf("deltas join: got %q want %q", joined, result.Answer)
+	}
+	if answerDone != result.Answer {
+		t.Errorf("answer done: got %q want %q", answerDone, result.Answer)
+	}
+	if joined := strings.Join(thinking, ""); joined != "内部推理" {
+		t.Errorf("thinking stream: got %q want %q", joined, "内部推理")
+	}
+	for _, delta := range deltas {
+		if strings.Contains(delta, "内部推理") {
+			t.Errorf("thinking delta must not be emitted as answer: %q", delta)
+		}
+	}
+}
+
+func TestAskStreamFallsBackToSyncAnswerer(t *testing.T) {
+	service := newTestService(t)
+
+	var deltas []string
+	result, err := service.AskStream("session-fallback", "随便聊聊", "local", deepseek.CompletionOptions{}, StreamCallbacks{
+		Delta: func(text string) { deltas = append(deltas, text) },
+	})
+	if err != nil {
+		t.Fatalf("ask stream: %v", err)
+	}
+	if len(deltas) != 0 {
+		t.Errorf("sync answerer should not emit deltas: %v", deltas)
+	}
+	if result.Answer == "" {
+		t.Fatal("expected answer")
+	}
 }
 
 func newTestServiceWithDigestClient(t *testing.T, digestClient llm.Client) *Service {

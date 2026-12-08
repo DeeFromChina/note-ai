@@ -49,10 +49,31 @@ e# HTTP 接口清单（API）
 | 方法 | 路径 | 说明 | 处理符号 |
 |---|---|---|---|
 | POST | /api/chat | 普通提问，返回回答与主题路径 | handleChat |
+| POST | /api/chat（`"stream":true`） | 同上，但以 SSE 增量输出 | handleChat → Server.streamChat |
 | POST | /v1/responses | OpenAI Responses API（支持流式） | handleResponses |
 | POST | /api/v1/responses | 同上（带 `/api` 前缀的等价入口） | handleResponses |
 
 流式输出由 `streamResponses` 处理，SSE 渲染在 `RenderSSE`。
+
+`/api/chat` 传 `"stream": true` 时响应为 `text/event-stream`，事件序列：
+
+| 事件 | 载荷 | 含义 |
+|---|---|---|
+| `session` | `session_id` | 会话已确定，前端可先渲染气泡 |
+| `thinking` | `text` | 思考过程增量片段（仅 `thinking=true` 时出现） |
+| `delta` | `text` | 本轮回答增量片段 |
+| `answer` | `session_id`、`answer` | 完整回答（增量与最终文本不一致时补发） |
+| `done` | 同同步响应 `chatPayload` | 含主题文档等全部字段 |
+| `error` | `error` | 生成失败 |
+
+请求体可选开关（缺省均 false，行为与改造前一致）：
+
+| 字段 | 含义 | 处理符号 |
+|---|---|---|
+| `thinking` | 开启 DeepSeek 思考模式，`thinking_enabled` | chatOptionsFromPayload |
+| `search` | 开启 DeepSeek 联网搜索，`search_enabled` | chatOptionsFromPayload |
+
+不传 `stream` 时行为与改造前完全一致（一次性 JSON）。
 
 `/api/chat` 响应由 `chatPayload` 组装，关键字段：
 

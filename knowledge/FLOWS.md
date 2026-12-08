@@ -28,12 +28,15 @@ main
 
 ```
 handleChat
- └─ chat.Service.Ask
+ ├─ stream=true?
+ │   └─ Server.streamChat            以 SSE 增量输出（事件 session / thinking / delta / answer / done / error）
+ │       └─ chatOptionsFromPayload    解析 thinking / search 开关，包装成 deepseek.CompletionOptions
+ └─ chat.Service.Ask（或 AskStream，带 StreamCallbacks）
      ├─ sessionStore.GetOwner          已有 owner 冲突则拒绝（ErrForeignOwner）
      ├─ sessionStore.LoadTail          取最近 contextMessageWindow(40) 条消息
      ├─ topicStore.Load                读取已有主题文档
      ├─ 有 DeepSeek SessionManager?
-     │   ├─ 是 → manager.Ask(history, recap)    recap 为已有主题 Markdown（截断至 recapMaxChars）
+     │   ├─ 是 → manager.Ask / manager.AskStream(history, recap, options)    recap 为已有主题 Markdown（截断至 recapMaxChars）
      │   └─ 否 → 直接返回 ErrNoDeepSeekCredentials，无任何付费 API 兜底
      ├─ sessionStore.Append            写入本轮 user/assistant 两条消息
      ├─ chat.Service.digestSession     按 digested_seq 增量归纳主题文档
@@ -46,10 +49,43 @@ handleChat
      └─ topicStore.Save                落盘 json + md
 ```
 
+流式链路（`stream=true`）：
+
+```
+Server.streamChat
+ ├─ responses.RenderSSE + Flush       每个事件后立即 flush
+ ├─ chat.Service.AskStream
+ │   ├─ StreamingAnswerer? → AskStream  透传 deepseek.StreamDelta（按 Kind 分流）
+ │   └─ 否则回退到 Ask                 无流式实现时仍返回完整回答
+ ├─ thinking 事件                     思考片段增量（KindThinking），前端渲染为可折叠「思考过程」块
+ ├─ delta 事件                        回答增量，前端实时追加并渲染 Markdown
+ ├─ answer 事件                       回答结束即推送（不必等主题归纳完成）
+ └─ done 事件                         主题归纳完成后推送 chatPayload
+```
+
+思考 / 联网开关链路：
+
+```
+前端 toggle-thinking / toggle-search（aria-pressed + localStorage 记忆）
+ └─ POST /api/chat { thinking, search }
+     ├─ chatOptionsFromPayload        → deepseek.CompletionOptions
+     ├─ chat.Service.AskStream(options)
+     ├─ SessionManager.AskStream(options)
+     └─ Client.streamCompletion       → 请求体 search_enabled / thinking_enabled
+```
+
 设计要点：
 
 - **上下文窗口固定 40 条**（`contextMessageWindow`，定义在 `chat.go`）：太长会让模型迷失重点，太短会丢上下文。
-- **左侧回答只有一条路径**：固定走 DeepSeek 网页端接口（`deepseek.SessionManager.Ask`），**不存在付费 API 兜底**。凭证缺失时 `Ask` 直接返回 `ErrNoDeepSeekCredentials`，由 `writeChatError` 映射为 502，前端提示用户重新绑定账号。这与右侧主题归纳 / 文章改稿走付费 API 是两条硬隔离链路。
+- **左侧回答只有一条路径**：固定走 DeepSeek 网页端接口（`deepseek.SessionManager.Ask` / `AskStream`），**不存在付费 API 兜底**。凭证缺失时 `Ask` 直接返回 `ErrNoDeepSeekCredentials`，由 `writeChatError` 映射为 502，前端提示用户重新绑定账号。这与右侧主题归纳 / 文章改稿走付费 API 是两条硬隔离链路。
+- **SSE 为可选开关**：`stream` 参数缺省时行为与改造前完全一致，一次性返回 `chatPayload`；`stream=true` 才走 `Server.streamChat`，字段结构不变，仅把"一次性输出"换成"增量 + 最终汇总"。
+- **思考与联网默认关闭**：`thinking` / `search` 缺省为 false，请求体里 `thinking_enabled` / `search_enabled` 显式取 `CompletionOptions` 的值，不再硬编码，因此旧客户端行为完全不变。
+- **思考内容只走 `thinking` 事件**：`chat.askManager` 按 `StreamDelta.Kind` 分流，`KindThinking` 走 `StreamCallbacks.Thinking`，只有 `KindResponse` 才进入正文增量，避免推理文本混进回答与落盘内容。
+- **搜索与辅助片段不进正文**：`normalizeKind` 把 `SEARCH*` 归为 `KindSearch`、其余未知类型归为 `KindAuxiliary`，两者都不透传，防止检索结果或 TIP 片段污染气泡。
+- **回答与主题归纳分阶段推送**：`answer` 事件在回答生成后立刻推送，前端先把气泡定型并提示"正在整理主题文档"，`done` 事件在归纳结束后补齐主题文档，避免用户为归纳耗时干等。
+- **增量不一致时补发完整回答**：`AnswerDone` 里比对已推送增量与最终 `reply.Text`，不一致才补 `answer` 事件，保证前端文本与落盘一致（例如截断续写导致增量缺尾）。
+- **已输出增量后不再重试**：`CompleteStream` 用 `emitted` 标记，一旦有增量就不重试，避免重复内容叠加。
+- **写入失败即终止**：`streamChat` 里写事件返回错误后置 `closed`，后续回调全部短路，避免连接断开后继续写导致的 panic。
 - **主题归纳是增量分块的，不是全量重算**：`digested_seq` 是唯一检查点，只把该 seq 之后的对话喂给模型；已归纳过的内容不再重复发送，因此长会话不会因为 transcript 截断而丢历史。
 - **分块按 6000 字符预算切分并对齐问答轮次**：超长单条消息用滑窗重叠 400 字符切分（`digestChunkOverlap`），避免一句回答被硬切断后语义丢失。
 - **每块成功立即落盘**：`DigestIncremental` 的 `onProgress` 回调里调用 `topicStore.Save`，中途失败时已完成的块不会白算，下一轮从 `digested_seq` 继续。
