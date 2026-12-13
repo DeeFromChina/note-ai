@@ -20,6 +20,7 @@ const (
 	powChallengePath    = "/api/v0/chat/create_pow_challenge"
 	defaultTimeout      = 60 * time.Second
 	pageSize            = 40
+	authFailedBizCode   = 40003
 )
 
 type WebError struct {
@@ -132,7 +133,32 @@ func (c *Client) request(method, path string, body any, extraHeaders map[string]
 			Status:  resp.StatusCode,
 		}
 	}
+	if bizErr := bizErrorFromPayload(payload); bizErr != nil {
+		return nil, resp.StatusCode, bizErr
+	}
 	return payload, resp.StatusCode, nil
+}
+
+func bizErrorFromPayload(payload []byte) error {
+	var probe struct {
+		Code any    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if err := json.Unmarshal(payload, &probe); err != nil {
+		return nil
+	}
+	code, ok := asInt(probe.Code)
+	if !ok || code == 0 {
+		return nil
+	}
+	if code == authFailedBizCode {
+		return &WebError{Message: "DeepSeek 授权已过期，请重新绑定账号", Status: http.StatusUnauthorized}
+	}
+	message := strings.TrimSpace(probe.Msg)
+	if message == "" {
+		message = "Unknown error"
+	}
+	return &WebError{Message: fmt.Sprintf("DeepSeek error %d: %s", code, message), Status: http.StatusBadRequest}
 }
 
 func decodePayload(payload []byte) (map[string]any, error) {

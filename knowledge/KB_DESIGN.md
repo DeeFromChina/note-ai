@@ -1,6 +1,6 @@
 # 项目知识库（KB）设计方案
 
-<!-- kb-sources: go/build.sh, go/internal/config/config.go, go/pow-solver/build.sh, python/scripts/gen_parity_fixtures.py, release.sh, tools/kb_sync.py -->
+<!-- kb-sources: go/build.sh, go/internal/config/config.go, go/pow-solver/build.sh, release.sh, tools/kb_sync.py -->
 
 > 状态：已落地。知识库位于仓库根 `knowledge/`，配套脚本 `tools/kb_sync.py`。
 
@@ -87,7 +87,7 @@ Go 导出符号名首字母大写（如 `SolvePow`），小写为包内私有（
 
 ## 7. 扫描范围
 
-脚本扫描目录：`go/cmd`、`go/internal`、`go/pow-solver`、`python/note_ai`、`python/tests`、`scripts`、`tools`、`docs`；另按单文件补充 `release.sh`、`go/build.sh`、`go/pow-solver/build.sh`、`go/internal/web/assets/js/*.js`、`go/internal/web/assets/css/*.css`、`python/scripts/gen_parity_fixtures.py`（这些文件位于被 `assets` 跳过的目录内，需在 `SCAN_FILES` 中显式列出）。
+脚本扫描目录：`go/cmd`、`go/internal`、`go/pow-solver`、`tools`、`docs`；另按单文件补充 `release.sh`、`go/build.sh`、`go/pow-solver/build.sh`、`go/internal/web/assets/js/*.js`、`go/internal/web/assets/css/*.css`（这些文件位于被 `assets` 跳过的目录内，需在 `SCAN_FILES` 中显式列出）。
 
 文档关联范围：`knowledge/*.md` 与 `docs/` 下的 Markdown 与原型文件，当前共 128 个源文件、10 份被检查文档。
 

@@ -1,0 +1,21 @@
+{{define "plugin-panel"}}
+      <section class="browser" id="plugin-browser" aria-label="插件面板">
+        <div class="rail-strip" id="browser-rail">
+          <div class="rail-dots" id="browser-rail-dots"></div>
+        </div>
+        <div class="browser-top">
+          <div class="tab-strip" id="browser-tabs"></div>
+          <div class="toolbar">
+            <button class="nav-btn" id="browser-reload-btn" type="button" aria-label="重新加载插件视图" title="重新加载">&#8635;</button>
+            <div class="address">
+              <span class="lock" aria-hidden="true">&#128274;</span>
+              <span class="url" id="browser-address">plugin://</span>
+              <span class="chip chip-isolated">隔离 iframe</span>
+            </div>
+          </div>
+        </div>
+        <div class="viewport" id="browser-viewport">
+          <iframe id="browser-frame" sandbox="allow-scripts" title="插件视图"></iframe>
+        </div>
+      </section>
+{{end}}

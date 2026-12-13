@@ -1,9 +1,3 @@
-async function openDeepseekModal() {
-  elements.deepseekModal.hidden = false;
-  elements.deepseekError.textContent = "";
-  await refreshDeepseekStatus();
-}
-
 function accountDisplayName(status) {
   const active = status.accounts?.find((item) => item.active);
   return (active && active.label) || status.label || "";
@@ -75,7 +69,7 @@ async function toggleAccountMenu() {
   }
   await refreshAccountMenu();
   if (!state.accountStatus?.configured) {
-    await openDeepseekModal();
+    await rebindAccount();
     return;
   }
   const menu = elements.accountMenu;
@@ -105,6 +99,14 @@ async function refreshAccountMenu() {
   }
 }
 
+function promptDeepseekRebind(message) {
+  const text = message || "DeepSeek 授权已过期，请重新绑定账号后再试";
+  setStatus(text);
+  openConfirmModal("需要重新绑定 DeepSeek 账号", `${text}。现在打开浏览器重新登录吗？`, () => {
+    rebindAccount();
+  });
+}
+
 async function onAccountMenuAction(event) {
   const button = event.target.closest("[data-account-action]");
   if (!button) return;
@@ -119,6 +121,11 @@ async function onAccountMenuAction(event) {
     if (!window.confirm("确定退出当前 DeepSeek 账号吗？")) return;
     await clearDeepseekCredentials();
     await refreshAccountMenu();
+    return;
+  }
+  if (action === "llm-config") {
+    closeAccountMenu();
+    await openLLMConfigModal();
     return;
   }
   if (action === "switch") {
@@ -146,10 +153,6 @@ async function switchDeepseekAccount(account) {
   } catch (error) {
     setBusy(false, error.message || "切换账号失败");
   }
-}
-
-function closeDeepseekModal() {
-  elements.deepseekModal.hidden = true;
 }
 
 async function openLLMConfigModal() {
@@ -306,58 +309,6 @@ async function clearLLMConfig() {
   }
 }
 
-async function refreshDeepseekStatus() {
-  elements.deepseekStatus.textContent = "正在读取凭证状态...";
-  try {
-    const response = await apiFetch("/api/deepseek/credentials");
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "读取失败");
-    renderDeepseekStatus(payload);
-  } catch (error) {
-    elements.deepseekStatus.textContent = error.message || "读取凭证状态失败";
-  }
-}
-
-function renderDeepseekStatus(status) {
-  renderAccountStatus(status);
-  if (!status.configured) {
-    elements.deepseekStatus.textContent =
-      "尚未配置凭证。点击「打开浏览器登录」，在弹出的浏览器中完成 DeepSeek 登录，凭证会自动写入。";
-    return;
-  }
-  const parts = [];
-  parts.push(status.has_bearer ? "Bearer 已配置" : "Bearer 缺失");
-  parts.push(status.has_cookie ? "Cookie 已配置" : "Cookie 缺失");
-  elements.deepseekStatus.textContent = `凭证已配置（${parts.join("，")}）。网页端强制切分会话时，本地会话会自动重建，对当前对话无影响。`;
-}
-
-async function saveDeepseekCredentials() {
-  const cookie = elements.deepseekCookie.value.trim();
-  const bearer = elements.deepseekBearer.value.trim();
-  if (!cookie && !bearer) {
-    elements.deepseekError.textContent = "Cookie 与 Bearer 至少填写一项";
-    return;
-  }
-  elements.deepseekSave.disabled = true;
-  elements.deepseekError.textContent = "";
-  try {
-    const response = await apiFetch("/api/deepseek/credentials", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cookie, bearer }),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "保存失败");
-    elements.deepseekCookie.value = "";
-    elements.deepseekBearer.value = "";
-    renderDeepseekStatus(payload);
-  } catch (error) {
-    elements.deepseekError.textContent = error.message || "保存凭证失败";
-  } finally {
-    elements.deepseekSave.disabled = false;
-  }
-}
-
 async function requestBrowserLogin() {
   const response = await apiFetch("/api/deepseek/login", {
     method: "POST",
@@ -367,27 +318,6 @@ async function requestBrowserLogin() {
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || "浏览器登录失败");
   return payload.job_id;
-}
-
-async function startBrowserLogin() {
-  elements.deepseekBrowserLogin.disabled = true;
-  elements.deepseekError.textContent = "";
-  elements.deepseekStatus.textContent = "正在启动浏览器，请在打开的窗口中完成 DeepSeek 登录...";
-  try {
-    const jobId = await requestBrowserLogin();
-    const outcome = await pollBrowserLogin(jobId);
-    if (outcome.status === "success") {
-      await refreshDeepseekStatus();
-      return;
-    }
-    elements.deepseekStatus.textContent = "浏览器登录未完成";
-    if (outcome.error) elements.deepseekError.textContent = outcome.error;
-  } catch (error) {
-    elements.deepseekStatus.textContent = "浏览器登录未完成";
-    elements.deepseekError.textContent = error.message || "浏览器登录失败";
-  } finally {
-    elements.deepseekBrowserLogin.disabled = false;
-  }
 }
 
 async function pollBrowserLogin(jobId, options = {}) {
@@ -409,7 +339,6 @@ async function pollBrowserLogin(jobId, options = {}) {
       return { status: "failed", error: payload.error || "浏览器登录失败" };
     }
     if (silent) onProgress();
-    else elements.deepseekStatus.textContent = "等待浏览器中的 DeepSeek 登录完成...";
   }
   return { status: "timeout", error: "浏览器登录超时，请重试" };
 }
@@ -449,53 +378,14 @@ async function rebindAccount() {
   }
 }
 
-async function verifyDeepseekCredentials() {
-  elements.deepseekVerify.disabled = true;
-  elements.deepseekError.textContent = "";
-  try {
-    const response = await apiFetch("/api/deepseek/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "凭证验证失败");
-    const name = payload.profile?.name || payload.profile?.email || "未知账号";
-    elements.deepseekStatus.textContent = `凭证有效，当前账号：${name}`;
-  } catch (error) {
-    elements.deepseekError.textContent = error.message || "凭证验证失败";
-  } finally {
-    elements.deepseekVerify.disabled = false;
-  }
-}
-
 async function clearDeepseekCredentials() {
-  elements.deepseekClear.disabled = true;
-  elements.deepseekError.textContent = "";
   try {
     const response = await apiFetch("/api/deepseek/credentials", { method: "DELETE" });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "清除失败");
-    renderDeepseekStatus({ configured: false });
+    renderAccountStatus({ configured: false });
   } catch (error) {
-    elements.deepseekError.textContent = error.message || "清除凭证失败";
-  } finally {
-    elements.deepseekClear.disabled = false;
-  }
-}
-
-async function syncDeepseekHistory() {
-  elements.deepseekSync.disabled = true;
-  elements.deepseekError.textContent = "";
-  elements.deepseekSyncStatus.hidden = false;
-  elements.deepseekSyncStatus.textContent = "正在读取 DeepSeek 网页端会话列表...";
-  try {
-    await runHistorySync();
-  } catch (error) {
-    elements.deepseekSyncStatus.textContent = "导入失败";
-    elements.deepseekError.textContent = error.message || "导入历史会话失败";
-  } finally {
-    elements.deepseekSync.disabled = false;
+    setStatus(error.message || "清除凭证失败");
   }
 }
 
@@ -507,7 +397,7 @@ async function runHistorySync(options = {}) {
     body: JSON.stringify({}),
   });
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "同步失败");
+  if (!response.ok) throw makeApiError(payload, "同步失败");
   return pollHistorySync(payload.job_id, { silent });
 }
 
@@ -541,35 +431,23 @@ async function pollHistorySync(jobId, options = {}) {
     try {
       const response = await apiFetch(`/api/deepseek/sync/${encodeURIComponent(jobId)}`);
       payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "同步状态读取失败");
+      if (!response.ok) throw makeApiError(payload, "同步状态读取失败");
     } catch (error) {
-      if (!silent) elements.deepseekError.textContent = error.message || "同步状态读取失败";
-      return { status: "failed", error: error.message || "同步状态读取失败" };
+      return { status: "failed", error: error.message || "同步状态读取失败", code: error.code || "" };
     }
     if (payload.status === "success") {
       const result = payload.result || {};
-      if (silent) {
-        if ((result.imported_count || 0) > 0 || (result.merged_count || 0) > 0) await refreshSessions();
-        return { status: "success", result };
-      }
-      const summary = `导入完成：共 ${result.total_web_sessions || 0} 个网页会话，新增 ${result.imported_count || 0} 个，合并 ${result.merged_count || 0} 个，跳过 ${result.skipped_count || 0} 个，失败 ${result.failed_count || 0} 个。`;
-      elements.deepseekSyncStatus.textContent = summary;
-      const failures = result.failed || [];
-      elements.deepseekError.textContent = failures.length
-        ? failures.map((item) => `${item.title}：${item.error}`).join("；")
-        : "";
-      await refreshSessions();
+      if ((result.imported_count || 0) > 0 || (result.merged_count || 0) > 0) await refreshSessions();
       return { status: "success", result };
     }
     if (payload.status === "failed") {
-      if (!silent) {
-        elements.deepseekSyncStatus.textContent = "导入失败";
-        elements.deepseekError.textContent = payload.error || "导入历史会话失败";
-      }
-      return { status: "failed", error: payload.error || "导入历史会话失败" };
+      return {
+        status: "failed",
+        error: payload.error || "导入历史会话失败",
+        code: payload.code || "",
+      };
     }
-    if (!silent) elements.deepseekSyncStatus.textContent = "正在导入网页端历史会话，请稍候...";
+    if (!silent) setStatus("正在导入网页端历史会话，请稍候...");
   }
-  if (!silent) elements.deepseekSyncStatus.textContent = "导入超时，请稍后重试";
   return { status: "timeout", error: "导入超时，请稍后重试" };
 }

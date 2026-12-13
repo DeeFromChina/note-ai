@@ -236,6 +236,71 @@ func TestChatEndpointStreamsThinkingEvents(t *testing.T) {
 	}
 }
 
+type stubAuthErrorAnswerer struct {
+	err error
+}
+
+func (s stubAuthErrorAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+	return deepseek.DeepSeekReply{}, s.err
+}
+
+func (s stubAuthErrorAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
+	return deepseek.DeepSeekReply{}, s.err
+}
+
+func TestChatEndpointStreamsAuthErrorWithRebindCode(t *testing.T) {
+	server := newTestServer(t)
+	server.settings.SingleUser = true
+	server.chatAnswerer = stubAuthErrorAnswerer{
+		err: &deepseek.WebError{Message: "DeepSeek 授权已过期，请重新绑定账号", Status: http.StatusUnauthorized},
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat",
+		strings.NewReader(`{"session_id":"session-auth","message":"聊聊","stream":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	var errorEvent map[string]any
+	for _, event := range parseSSEEvents(t, recorder.Body.String()) {
+		if event.name == "error" {
+			errorEvent = event.data
+		}
+	}
+	if errorEvent == nil {
+		t.Fatalf("missing error event: %s", recorder.Body.String())
+	}
+	if errorEvent["code"] != "deepseek_auth_required" {
+		t.Fatalf("expected rebind code, got %v", errorEvent["code"])
+	}
+	if errorEvent["status"] != float64(http.StatusForbidden) {
+		t.Fatalf("expected 403, got %v", errorEvent["status"])
+	}
+	if message, _ := errorEvent["error"].(string); !strings.Contains(message, "重新绑定") {
+		t.Fatalf("expected rebind hint, got %q", message)
+	}
+}
+
+func TestChatEndpointReturnsAuthErrorWithRebindCode(t *testing.T) {
+	server := newTestServer(t)
+	server.settings.SingleUser = true
+	server.chatAnswerer = stubAuthErrorAnswerer{
+		err: &deepseek.WebError{Message: "DeepSeek 授权已过期，请重新绑定账号", Status: http.StatusUnauthorized},
+	}
+
+	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat",
+		`{"session_id":"session-auth-json","message":"聊聊"}`)
+	if status != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", status)
+	}
+	if payload["code"] != "deepseek_auth_required" {
+		t.Fatalf("expected rebind code, got %v", payload["code"])
+	}
+	if message, _ := payload["error"].(string); !strings.Contains(message, "重新绑定") {
+		t.Fatalf("expected rebind hint, got %q", message)
+	}
+}
+
 type sseEvent struct {
 	name string
 	data map[string]any

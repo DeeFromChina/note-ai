@@ -1,0 +1,31 @@
+{{define "sidebar"}}
+      <aside class="sidebar">
+        <button class="brand brand-button" id="brand-home" type="button" aria-label="回到欢迎页" title="回到欢迎页">
+          <div class="brand-mark">N</div>
+          <div>
+            <h1>Note AI</h1>
+            <p>持续对话，自动沉淀主题文档</p>
+          </div>
+        </button>
+        <button class="new-session" id="new-session-btn" type="button">新建主题</button>
+        <div class="session-list" id="session-list"></div>
+        <div class="sidebar-account">
+          <button class="account-button" id="account-btn" type="button">
+            <span class="account-avatar" id="account-avatar">D</span>
+            <span class="account-meta">
+              <span class="account-name" id="account-name">DeepSeek 未绑定</span>
+              <span class="account-sub" id="account-sub">点击绑定账号</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <template id="session-item-template">
+        <div class="session-item">
+          <button class="session-item-main" type="button">
+            <strong class="session-item-title"></strong>
+          </button>
+          <button class="session-item-more" type="button" aria-label="会话操作" title="会话操作">···</button>
+        </div>
+      </template>
+{{end}}

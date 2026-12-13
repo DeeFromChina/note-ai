@@ -1,4 +1,5 @@
 async function boot() {
+  initPluginSystem();
   bindEvents();
   loadChatToggles();
   await resolveSession();
@@ -65,6 +66,12 @@ async function resolveSession() {
   showAuth();
 }
 
+function switchView(view) {
+  state.view = view;
+  elements.workspace.hidden = view !== "talk";
+  renderSessions();
+}
+
 function enterApp(user) {
   state.user = user;
   elements.headerLogoutButton.hidden = state.singleUser;
@@ -72,12 +79,11 @@ function enterApp(user) {
   elements.appShell.hidden = false;
   createFreshSession();
   refreshSessions();
-  refreshArticles();
   refreshAccountMenu();
   autoSyncDeepseekHistory();
   checkForUpdates();
-  syncTopicToggleVisibility();
   switchView("talk");
+  refreshPlugins();
 }
 
 async function checkForUpdates() {
@@ -108,18 +114,6 @@ function showAuth() {
   setAuthMode(state.authMode || "login");
 }
 
-function setTopicCollapsed(collapsed) {
-  state.topicCollapsed = collapsed;
-  elements.workspace.classList.toggle("topic-collapsed", collapsed);
-  syncTopicToggleVisibility();
-}
-
-function syncTopicToggleVisibility() {
-  const isWide = window.matchMedia("(min-width: 1081px)").matches;
-  elements.topicCollapseButton.hidden = !isWide;
-  elements.topicExpandButton.hidden = !isWide || !state.topicCollapsed;
-}
-
 function setAuthMode(mode) {
   state.authMode = mode;
   const isLogin = mode === "login";
@@ -141,6 +135,29 @@ function setPasswordVisible(input, button, visible) {
   button.setAttribute("title", visible ? "隐藏密码" : "显示密码");
 }
 
+function toast(text) {
+  if (!elements.toast) return;
+  elements.toast.textContent = text;
+  elements.toast.classList.add("show");
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => elements.toast.classList.remove("show"), 2200);
+}
+
+function openConfirmModal(title, text, onConfirm) {
+  elements.confirmTitle.textContent = title;
+  elements.confirmText.textContent = text;
+  elements.confirmModal.hidden = false;
+  elements.confirmOk.onclick = () => {
+    closeConfirmModal();
+    onConfirm();
+  };
+}
+
+function closeConfirmModal() {
+  elements.confirmModal.hidden = true;
+  elements.confirmOk.onclick = null;
+}
+
 function bindEvents() {
   elements.authForm.addEventListener("submit", onAuthSubmit);
   elements.authTabLogin.addEventListener("click", () => setAuthMode("login"));
@@ -156,8 +173,6 @@ function bindEvents() {
     );
   });
   elements.headerLogoutButton.addEventListener("click", logout);
-  elements.topicCollapseButton.addEventListener("click", () => setTopicCollapsed(true));
-  elements.topicExpandButton.addEventListener("click", () => setTopicCollapsed(false));
   elements.composerForm.addEventListener("submit", onSubmit);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
   elements.toggleThinking.addEventListener("click", () => setChatToggle("thinking", !state.thinkingEnabled));
@@ -188,18 +203,7 @@ function bindEvents() {
   window.addEventListener("resize", () => {
     closeSessionMenu();
     closeAccountMenu();
-    syncTopicToggleVisibility();
   });
-  elements.deepseekClose.addEventListener("click", closeDeepseekModal);
-  elements.deepseekModal.addEventListener("click", (event) => {
-    if (event.target === elements.deepseekModal) closeDeepseekModal();
-  });
-  elements.deepseekSave.addEventListener("click", saveDeepseekCredentials);
-  elements.deepseekBrowserLogin.addEventListener("click", startBrowserLogin);
-  elements.deepseekVerify.addEventListener("click", verifyDeepseekCredentials);
-  elements.deepseekClear.addEventListener("click", clearDeepseekCredentials);
-  elements.deepseekSync.addEventListener("click", syncDeepseekHistory);
-  elements.llmConfigButton.addEventListener("click", openLLMConfigModal);
   elements.llmConfigClose.addEventListener("click", closeLLMConfigModal);
   elements.llmConfigModal.addEventListener("click", (event) => {
     if (event.target === elements.llmConfigModal) closeLLMConfigModal();
@@ -208,42 +212,6 @@ function bindEvents() {
   elements.llmConfigClear.addEventListener("click", clearLLMConfig);
   elements.llmConfigFetchModels.addEventListener("click", fetchLLMModels);
 
-  elements.sideNav.addEventListener("click", (event) => {
-    const button = event.target.closest(".side-nav-item");
-    if (!button) return;
-    switchView(button.dataset.view);
-  });
-  elements.generateArticleButton.addEventListener("click", generateArticle);
-  elements.workFilter.addEventListener("click", (event) => {
-    const button = event.target.closest(".seg-btn");
-    if (!button) return;
-    state.workFilter = button.dataset.filter;
-    for (const item of elements.workFilter.querySelectorAll(".seg-btn")) {
-      item.classList.toggle("active", item === button);
-    }
-    renderWorks();
-  });
-  elements.articleBack.addEventListener("click", () => {
-    const article = currentArticle();
-    const sessionId = (article && article.source_session_id) || state.currentSessionId;
-    if (sessionId) {
-      switchView("talk");
-      loadSession(sessionId);
-      return;
-    }
-    switchView("talk");
-  });
-  elements.articleCopy.addEventListener("click", copyArticleMarkdown);
-  elements.articleToPlan.addEventListener("click", addArticleToPlan);
-  elements.articleEdit.addEventListener("click", toggleArticleEditing);
-  elements.subSend.addEventListener("click", sendSubChat);
-  elements.subInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      sendSubChat();
-    }
-  });
-  elements.scopeAll.addEventListener("change", renderScopeHint);
   elements.confirmCancel.addEventListener("click", closeConfirmModal);
   elements.confirmClose.addEventListener("click", closeConfirmModal);
   elements.confirmModal.addEventListener("click", (event) => {
@@ -302,6 +270,12 @@ async function apiFetch(url, options = {}) {
   return response;
 }
 
+function makeApiError(payload, fallback) {
+  const error = new Error((payload && payload.error) || fallback);
+  if (payload && payload.code) error.code = payload.code;
+  return error;
+}
+
 function onMessageKeydown(event) {
   if (event.key !== "Enter") return;
   if (event.shiftKey) return;
@@ -340,7 +314,7 @@ async function onSubmit(event) {
     });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || "请求失败");
+      throw makeApiError(payload, "请求失败");
     }
 
     await readEventStream(response, (name, data) => {
@@ -367,7 +341,7 @@ async function onSubmit(event) {
         return;
       }
       if (name === "error") {
-        throw new Error((data && data.error) || "生成失败");
+        throw makeApiError(data || {}, "生成失败");
       }
       if (name === "done") {
         settled = true;
@@ -375,7 +349,6 @@ async function onSubmit(event) {
         state.currentSessionId = payload.session_id || state.currentSessionId;
         renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
         stream.finish(payload.answer || answer);
-        renderTopic(payload.topic_document);
         setBusy(false, payload.topic_degraded ? "回答完成（本轮归纳未完全成功，已保存已完成的部分）" : "文档已更新");
         refreshSessions().catch(() => {});
       }
@@ -389,6 +362,11 @@ async function onSubmit(event) {
       stream.finish();
     } else if (!settled) {
       stream.remove();
+    }
+    if (error.code === "deepseek_auth_required") {
+      setBusy(false, "DeepSeek 授权已过期");
+      promptDeepseekRebind(error.message);
+      return;
     }
     setBusy(false, error.message || "生成失败");
   }

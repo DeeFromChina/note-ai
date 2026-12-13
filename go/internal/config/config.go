@@ -15,6 +15,9 @@ type Settings struct {
 	MaxTokens      int
 	DataDir        string
 	SingleUser     bool
+	// PluginCenterURL 是插件中心地址（如 https://plugins.example.com）。
+	// 为空时宿主只支持本地包与用户手填地址安装。
+	PluginCenterURL string
 }
 
 func LoadDotEnv(path string) {
@@ -71,13 +74,14 @@ func FromEnv(projectRoot string) Settings {
 	}
 
 	return Settings{
-		APIKey:         os.Getenv("LLM_API_KEY"),
-		BaseURL:        baseURL,
-		Model:          modelName,
-		TimeoutSeconds: timeout,
-		MaxTokens:      maxTokens,
-		DataDir:        dataDirValue,
-		SingleUser:     envFlag("NOTE_AI_SINGLE_USER", false),
+		APIKey:          os.Getenv("LLM_API_KEY"),
+		BaseURL:         baseURL,
+		Model:           modelName,
+		TimeoutSeconds:  timeout,
+		MaxTokens:       maxTokens,
+		DataDir:         dataDirValue,
+		SingleUser:      envFlag("NOTE_AI_SINGLE_USER", false),
+		PluginCenterURL: strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_URL")),
 	}
 }
 

@@ -1,6 +1,6 @@
 # 术语表（GLOSSARY）
 
-<!-- kb-sources: go/internal/article/article.go, go/internal/chat/chat.go, go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/article_store.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/digest.go, go/internal/topic/outline.go, go/internal/topic/updater.go, python/scripts/gen_parity_fixtures.py -->
+<!-- kb-sources: go/internal/chat/chat.go, go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/plugin/registry.go, go/internal/plugin/sandbox_darwin.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/digest.go, go/internal/topic/outline.go, go/internal/topic/updater.go -->
 
 > 只收录本项目特有、容易混淆的术语。通用编程概念不在此列。
 
@@ -118,7 +118,27 @@ DeepSeek 网页端请求前的计算挑战。客户端需算出一个满足难�
 ## 所有者（Owner）
 
 会话与主题文档的归属者，用于多用户隔离。磁盘上体现为 `sessions/<owner>/` 这样的子目录。
-位置：`ownerDirName`、`TopicStore` 的 owner 参数。
+位置：`ownerDirName`、`TopicStore` 的 owner 参数。插件安装态也记录 owner（`State.Owner`），网关一律以它为准，不信任插件请求头。
+
+## 插件包（Plugin Package）
+
+`plugins/<id>` 目录，存放可执行文件与前端静态资源，**可整体替换**，升级或重装只动这里。
+位置：`go/internal/dataformat/format.go` 的 `PluginsDirName` / `PluginsDir`。
+
+## 插件工作区（Plugin Workspace）
+
+`workspaces/<id>` 目录，存放安装态 `state.json` 与用户数据 `data/`，**升级不丢**。插件唯一被允许持久化的位置。
+位置：`go/internal/plugin/registry.go` 的 `Installed.WorkspaceDir` / `Installed.DataDir`；布局常量见 `WorkspacesDirName` / `PluginWorkspaceDir`。
+
+## 信任标记（Trust）
+
+插件安装来源的可信度：`verified` 表示由插件中心目录给出摘要并校验通过；`unverified` 表示用户自定义地址或本地文件。
+位置：`go/internal/plugin/registry.go` 的 `TrustVerified` / `TrustUnverified`，随 `State.Trust` 持久化。
+
+## 插件沙箱（Plugin Sandbox）
+
+宿主为侧车进程加的文件系统边界。macOS 上用 `sandbox-exec` 黑名单策略：默认放行常规系统访问，显式屏蔽宿主数据目录，仅放行本插件工作区。
+位置：`go/internal/plugin/sandbox_darwin.go` 的 `buildSandboxCommand` / `buildSandboxProfile`；开关见 `sandboxMode`。
 
 ## 降级 / Demo 模式
 
@@ -130,7 +150,7 @@ DeepSeek 网页端请求前的计算挑战。客户端需算出一个满足难�
 OpenAI 的一种接口形态（区别于 Chat Completions）。本项目提供兼容实现，支持流式与 response id 续接。
 位置：`go/internal/responses/responses.go`。
 
-## 对齐夹具（Parity Fixture）
+## 黄金样本（Golden Fixture）
 
-Go 版与 Python 版行为对齐的测试数据。由 Python 侧生成，Go 侧消费，确保两版输出一致。
-位置：各 `internal/*/testdata/`；生成脚本 `python/scripts/gen_parity_fixtures.py`。
+行为对齐的测试数据快照，用于锁定关键函数的输出形态，防止重构造成静默回归。
+位置：各 `internal/*/testdata/`，例如 `go/internal/deepseek/testdata/python_expected.json`。

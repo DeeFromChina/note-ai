@@ -3,14 +3,6 @@
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }
-
-  .guide-narrow-hint {
-    display: block;
-  }
-
-  .topic-panel {
-    display: none;
-  }
 }
 
 @media (max-width: 920px) {

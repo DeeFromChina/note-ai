@@ -20,9 +20,9 @@ async function loadSession(sessionId) {
   renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
   appendMessages(payload.messages || [], { reset: true });
   renderLoadEarlier();
-  renderTopic(payload.topic_document);
   renderSessions();
   setBusy(false, "主题已载入");
+  if (typeof broadcastPanelSession === "function") broadcastPanelSession();
 }
 
 async function loadEarlierMessages() {
@@ -104,22 +104,6 @@ function classifySession(session) {
   return "更早";
 }
 
-function articlesOfSession(sessionId) {
-  return state.articles.filter((article) => article.source_session_id === sessionId);
-}
-
-function bookmarkOf(session) {
-  const mine = articlesOfSession(session.session_id);
-  if (!mine.length) return null;
-  const top = mine.some((item) => item.status === "published")
-    ? "published"
-    : mine.some((item) => item.status === "planned")
-      ? "planned"
-      : "draft";
-  const label = top === "published" ? "已发布" : top === "planned" ? "已排期" : "草稿";
-  return { cls: `bm-${top}`, title: `${label} · ${mine.length} 篇稿件` };
-}
-
 function renderSessions() {
   elements.sessionList.innerHTML = "";
   const groups = new Map(SESSION_GROUPS.map((label) => [label, []]));
@@ -137,13 +121,6 @@ function renderSessions() {
       const node = elements.sessionItemTemplate.content.firstElementChild.cloneNode(true);
       node.dataset.sessionId = session.session_id;
       node.querySelector(".session-item-title").textContent = session.title || session.session_id;
-      const mark = bookmarkOf(session);
-      if (mark) {
-        const bar = document.createElement("span");
-        bar.className = `bookmark-bar ${mark.cls}`;
-        bar.title = mark.title;
-        node.querySelector(".session-item-main").insertBefore(bar, node.querySelector(".session-item-title"));
-      }
       if (session.session_id === state.currentSessionId && state.view === "talk") node.classList.add("active");
       node.querySelector(".session-item-main").addEventListener("click", () => {
         switchView("talk");
@@ -156,8 +133,6 @@ function renderSessions() {
       elements.sessionList.appendChild(node);
     }
   }
-  elements.navTalkCount.textContent = String(state.sessions.length);
-  elements.navWorkCount.textContent = String(state.articles.length);
 }
 
 function openSessionMenu(anchor, session) {

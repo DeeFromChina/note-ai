@@ -545,64 +545,6 @@ function renderMarkdown(text) {
   return html.join("");
 }
 
-function renderTopic(topicDocument) {
-  if (!topicDocument) {
-    elements.topicTitle.textContent = "暂无主题";
-    elements.topicOverview.textContent = "先发一条消息，右侧会开始累积整个主题的结构化内容。";
-    elements.topicOutline.innerHTML = `<p class="empty">暂无目录</p>`;
-    fillList(elements.keyPoints, []);
-    fillList(elements.discussedPoints, []);
-    fillList(elements.openQuestions, []);
-    fillList(elements.nextSteps, []);
-    return;
-  }
-
-  elements.topicTitle.textContent = topicDocument.title || "未命名主题";
-  elements.topicOverview.textContent = topicDocument.overview || "暂无概览";
-  elements.topicOutline.innerHTML = "";
-  if ((topicDocument.outline || []).length === 0) {
-    elements.topicOutline.innerHTML = `<p class="empty">暂无目录</p>`;
-  } else {
-    for (const node of topicDocument.outline) {
-      elements.topicOutline.appendChild(renderOutlineNode(node, 1));
-    }
-  }
-  fillList(elements.keyPoints, topicDocument.key_points || []);
-  fillList(elements.discussedPoints, topicDocument.discussed_points || []);
-  fillList(elements.openQuestions, topicDocument.open_questions || []);
-  fillList(elements.nextSteps, topicDocument.next_steps || []);
-}
-
-function renderOutlineNode(node, depth) {
-  const article = document.createElement("article");
-  article.className = `outline-node depth-${depth}`;
-  article.innerHTML = `
-    <div class="outline-head">
-      <strong>${escapeHtml(node.title || "")}</strong>
-      <span class="outline-status">${escapeHtml(node.status || "")}</span>
-    </div>
-    ${node.summary ? `<p class="outline-summary">${escapeHtml(node.summary)}</p>` : ""}
-  `;
-
-  for (const child of node.children || []) {
-    article.appendChild(renderOutlineNode(child, Math.min(depth + 1, 3)));
-  }
-  return article;
-}
-
-function fillList(container, items) {
-  container.innerHTML = "";
-  if (!items.length) {
-    container.innerHTML = `<li class="empty">暂无</li>`;
-    return;
-  }
-  for (const item of items) {
-    const li = document.createElement("li");
-    li.textContent = item;
-    container.appendChild(li);
-  }
-}
-
 function renderSessionTitle(title) {
   state.currentSessionTitle = title || "新的讨论主题";
   elements.sessionTitle.textContent = state.currentSessionTitle;
@@ -616,16 +558,10 @@ function createFreshSession() {
   renderSessionTitle("新的讨论主题");
   appendMessages([], { reset: true });
   renderLoadEarlier();
-  renderTopic(null);
   setBusy(false, "等待提问");
 }
 
 function goWelcome() {
-  state.currentArticleId = null;
-  state.selSeg = null;
-  state.editSeg = null;
-  state.editing = false;
-  state.workFilter = "all";
   createFreshSession();
   switchView("talk");
   elements.messageInput.value = "";

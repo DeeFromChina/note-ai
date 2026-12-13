@@ -92,6 +92,33 @@ type chromeProcess struct {
 	cmd *exec.Cmd
 }
 
+// debugPortScanLimit 是端口被占用时向后顺延的最大尝试次数。
+const debugPortScanLimit = 20
+
+// resolveDebugPort 从 base 开始查找未被占用的端口，避免复用一个属于其它进程的
+// 调试端口导致后续 CDP 探测连到没有登录态的浏览器上。
+func resolveDebugPort(base int) (int, error) {
+	if base <= 0 {
+		base = DefaultCDPPort
+	}
+	for offset := 0; offset < debugPortScanLimit; offset++ {
+		candidate := base + offset
+		if isPortAvailable(candidate) {
+			return candidate, nil
+		}
+	}
+	return 0, chromeError("调试端口 %d 起连续 %d 个端口均被占用，无法启动浏览器登录。", base, debugPortScanLimit)
+}
+
+func isPortAvailable(port int) bool {
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = listener.Close()
+	return true
+}
+
 func launchChrome(port int, userDataDir string, headless bool, openURL string) (*chromeProcess, error) {
 	executable, err := findChromeExecutable()
 	if err != nil {
@@ -180,7 +207,6 @@ func listTargets(port int) ([]cdpTarget, error) {
 
 func findDeepSeekTarget(port int, timeout time.Duration) (cdpTarget, error) {
 	deadline := time.Now().Add(timeout)
-	var fallback *cdpTarget
 	for time.Now().Before(deadline) {
 		targets, err := listTargets(port)
 		if err == nil {
@@ -191,18 +217,11 @@ func findDeepSeekTarget(port int, timeout time.Duration) (cdpTarget, error) {
 				if strings.Contains(target.URL, "deepseek.com") {
 					return target, nil
 				}
-				if fallback == nil {
-					copied := target
-					fallback = &copied
-				}
-			}
-			if fallback != nil {
-				return *fallback, nil
 			}
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	return cdpTarget{}, chromeError("没有可用的浏览器页面，请确认浏览器已打开 DeepSeek 页面。")
+	return cdpTarget{}, chromeError("未在浏览器中找到 DeepSeek 页面，请确认登录窗口已打开 chat.deepseek.com 后重试。")
 }
 
 type wsFrame struct {
@@ -529,9 +548,10 @@ func buildCookieHeader(cookies []map[string]any, domain string) string {
 type BrowserLoginResult struct {
 	Credentials Credentials
 	ProfileDir  string
+	Port        int
 }
 
-func ExtractCredentialsFromBrowser(port int, timeout time.Duration, userDataDir string, headless bool, pollInterval time.Duration) (*BrowserLoginResult, error) {
+func ExtractCredentialsFromBrowser(port int, timeout time.Duration, userDataDir string, headless bool, pollInterval time.Duration, onPortResolved ...func(int)) (*BrowserLoginResult, error) {
 	if port <= 0 {
 		port = DefaultCDPPort
 	}
@@ -542,7 +562,17 @@ func ExtractCredentialsFromBrowser(port int, timeout time.Duration, userDataDir 
 		pollInterval = 1500 * time.Millisecond
 	}
 
-	process, err := launchChrome(port, userDataDir, headless, DeepSeekChatURL)
+	resolvedPort, err := resolveDebugPort(port)
+	if err != nil {
+		return nil, err
+	}
+	for _, notify := range onPortResolved {
+		if notify != nil {
+			notify(resolvedPort)
+		}
+	}
+
+	process, err := launchChrome(resolvedPort, userDataDir, headless, DeepSeekChatURL)
 	if err != nil {
 		return nil, err
 	}
@@ -552,10 +582,10 @@ func ExtractCredentialsFromBrowser(port int, timeout time.Duration, userDataDir 
 		}
 	}()
 
-	if err := waitForDebugger(port, 20*time.Second); err != nil {
+	if err := waitForDebugger(resolvedPort, 20*time.Second); err != nil {
 		return nil, err
 	}
-	target, err := findDeepSeekTarget(port, 20*time.Second)
+	target, err := findDeepSeekTarget(resolvedPort, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -609,5 +639,6 @@ func ExtractCredentialsFromBrowser(port int, timeout time.Duration, userDataDir 
 			UserAgent: userAgent,
 		},
 		ProfileDir: userDataDir,
+		Port:       resolvedPort,
 	}, nil
 }

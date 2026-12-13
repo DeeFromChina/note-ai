@@ -143,6 +143,13 @@
                     <tree path="/go/internal/web/assets/app.css" title="前端样式：配色变量、布局与组件样式"/>
                     <tree path="/go/internal/web/assets/app.js" title="前端逻辑：会话列表、聊天交互、账号与主题面板"/>
                 </tree>
+                <tree path="/go/internal/web/partials" title="页面区域片段目录：按左中右区域拆分的模板，由 index.html 用 template 引入">
+                    <tree path="/go/internal/web/partials/sidebar.html" title="左侧栏片段（模板 sidebar）：品牌区、新建主题、会话列表与账号区"/>
+                    <tree path="/go/internal/web/partials/main-column.html" title="中间列骨架片段（模板 main-column）：只组合对话视图，稿件与文章视图由插件提供"/>
+                    <tree path="/go/internal/web/partials/view-chat.html" title="对话视图片段（模板 view-chat）：标题栏、消息流与输入区"/>
+                    <tree path="/go/internal/web/partials/plugin-panel.html" title="右侧插件面板片段（模板 plugin-panel）：伪浏览器外壳与插件中心页签"/>
+                    <tree path="/go/internal/web/partials/overlays.html" title="全局浮层区片段（模板 overlays）：登录页、各模态框、菜单与轻提示"/>
+                </tree>
                 <tree path="/go/internal/web/index.html" title="前端页面骨架，内嵌后由服务端直接返回"/>
                 <tree path="/go/internal/web/embed.go" title="内嵌资源服务：通过 go:embed 提供 index.html 与 assets"/>
                 <tree path="/go/internal/web/server.go" title="HTTP 服务器：路由注册、鉴权中间件与 JSON 响应封装"/>

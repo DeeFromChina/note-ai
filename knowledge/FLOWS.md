@@ -18,11 +18,26 @@ main
  └─ openInBrowser           打开浏览器
 ```
 
+macOS `.app`（`bundled && darwin && !-daemon`）走启动器分支：
+
+```
+runLauncher
+ ├─ ensureDataFormat        先校验，失败直接弹窗（不静默退出）
+ ├─ findRunningInstance     已有实例 → 打开浏览器后退出
+ └─ spawnDaemon             以 -daemon=true 脱离会话启动自身
+     └─ 轮询 /api/health     最多 daemonStartWindow(10s)，返回实际端口
+         └─ openInBrowser    打开真实 URL
+```
+
 设计要点：
 
 - **旧格式拒绝启动**是刻意的。自动升级一旦出错会静默损坏数据，宁可让用户显式跑迁移工具。
 - **端口顺延**而非固定失败，避免开发时反复被杀进程。
 - `.app` 场景下数据目录不在包内，而在 `Application Support`，避免签名后被写坏。
+- **启动器不常驻**：`LSUIElement=true` 的进程没有 NSApplication 事件循环，收不到 macOS 的 `reopen` 事件，双击图标会「点了没反应」。把主入口做成一次性启动器后，每次点击都是全新启动，绕开了这个限制。
+- **daemon 用 `Setsid` 脱离会话**：启动器退出后服务仍存活，不随启动器一起被回收。
+- **`acquireDaemonLock` 文件锁**：并发双击会拉起多个启动器，没有锁时后到的服务因端口占用顺延到下一个端口，会出现两个实例。
+- **`findRunningInstance` 校验 `app: "note-ai"`**：端口可能被别的服务占用，只凭 200 状态码会把陌生服务当成自己。
 
 ## 2. 一次提问（/api/chat）
 
@@ -78,6 +93,7 @@ Server.streamChat
 
 - **上下文窗口固定 40 条**（`contextMessageWindow`，定义在 `chat.go`）：太长会让模型迷失重点，太短会丢上下文。
 - **左侧回答只有一条路径**：固定走 DeepSeek 网页端接口（`deepseek.SessionManager.Ask` / `AskStream`），**不存在付费 API 兜底**。凭证缺失时 `Ask` 直接返回 `ErrNoDeepSeekCredentials`，由 `writeChatError` 映射为 502，前端提示用户重新绑定账号。这与右侧主题归纳 / 文章改稿走付费 API 是两条硬隔离链路。
+- **授权失效单独识别为可重绑状态**：DeepSeek 在 HTTP 200 里返回业务码 `40003`（`msg: Authorization Failed`）时，`Client.request` 调 `bizErrorFromPayload` 转成 401 `WebError`；`classifyError` 再把 401/403 统一映射为 HTTP 403 + 错误码 `deepseek_auth_required`，前端据此弹确认框并直接复用 `rebindAccount` 重新登录，而不是展示 PoW 挑战缺失之类的原始报文。
 - **SSE 为可选开关**：`stream` 参数缺省时行为与改造前完全一致，一次性返回 `chatPayload`；`stream=true` 才走 `Server.streamChat`，字段结构不变，仅把"一次性输出"换成"增量 + 最终汇总"。
 - **思考与联网默认关闭**：`thinking` / `search` 缺省为 false，请求体里 `thinking_enabled` / `search_enabled` 显式取 `CompletionOptions` 的值，不再硬编码，因此旧客户端行为完全不变。
 - **思考内容只走 `thinking` 事件**：`chat.askManager` 按 `StreamDelta.Kind` 分流，`KindThinking` 走 `StreamCallbacks.Thinking`，只有 `KindResponse` 才进入正文增量，避免推理文本混进回答与落盘内容。
@@ -122,7 +138,8 @@ handleDeepseekLogin
      └─ go runBrowserLogin
          └─ deepseek.ExtractCredentialsFromBrowser(port, timeout, userDataDir, headless, pollInterval)
              ├─ findChromeExecutable  定位 Chrome
-             ├─ launchChrome          以调试端口启动
+             ├─ resolveDebugPort      从基础端口向后顺延，取第一个空闲端口
+             ├─ launchChrome          以实际端口启动
              ├─ waitForDebugger       等待 CDP 就绪
              ├─ findDeepSeekTarget    找到 DeepSeek 页面 target
              ├─ dialCDP               建立 WebSocket
@@ -135,6 +152,8 @@ handleDeepseekLogin
 - **走浏览器而非逆向登录接口**：降低被封风险，也让用户可见地完成登录。
 - **任务化而非同步等待**：登录可能要几十秒，接口立即返回 202 + jobId，避免 HTTP 超时。
 - **前端轮询 `GET /api/deepseek/login/{jobId}`** 获取进度；任务结果由 `finishLogin` 落定。
+- **调试端口必须先探空再启动**：CDP 探测固定走 `127.0.0.1`，若该端口已被其它进程占用，`waitForDebugger` 会误判「就绪」，后续连到没有登录态的浏览器上，表现为一直等待直到超时。因此 `resolveDebugPort` 在启动前用监听探测顺延端口，`BrowserLoginResult.Port` 回传实际端口供任务状态记录。
+- **只接受 DeepSeek 页面 target**：`findDeepSeekTarget` 不做「找不到就取任意 page」的兜底，否则会把端口被占伪装成登录超时，错误信息也无法定位。找不到时立即返回可读错误。
 
 ## 5. 历史同步导入
 
@@ -184,3 +203,76 @@ handleVersion
 ```
 
 设计要点：检查结果缓存，避免每次打开页面都请求 GitHub。
+
+## 8. 插件安装（三种来源）
+
+```
+POST /api/plugins
+ ├─ ?center=1&id=…   handleInstallFromCenter
+ │    ├─ GET <center>/api/catalog        拉目录，定位条目
+ │    ├─ downloadArchive(download_url)   下载到临时文件（限体积）
+ │    └─ Registry.Install(ExpectedSHA256) 摘要校验 → trust=verified
+ ├─ ?url=…            handleInstallFromURL
+ │    ├─ downloadArchive(url)
+ │    └─ Registry.Install()              trust=unverified
+ └─ multipart 上传     handleInstallUpload
+      └─ Registry.Install()              trust=unverified
+```
+
+`Registry.Install` 内部：
+
+1. 解压插件包到临时目录，逐条路径做前缀校验（拒绝 `..` 与包外软链）。
+2. 读取 `plugin.json` 并 `Normalize`（schema / id / 权限白名单 / 版本下限）。
+3. 校验 owner 一致性、安装包摘要（`verifyArchiveDigest`）。
+4. 包内容落到 `plugins/<id>`（可整体替换），安装态写到 `workspaces/<id>/state.json`。
+5. 已有工作区时保留 `settings` / `granted_permissions` / `license`，只更新包。
+
+设计要点：
+- **包与状态分离**：升级只替换包，用户设置、授权与数据都不丢。
+- **中心安装强制摘要**：中心不给 `download_sha256` 即拒绝安装，不做降级。
+- **来源可追溯**：`State.Source` + `State.Trust` 长期保留，前端对 `unverified` 常驻告警标签。
+
+## 9. 插件侧车启动与沙箱
+
+```
+Supervisor.Start(id, owner)
+ ├─ Registry.Get(id)                        读清单 + 安装态
+ ├─ randomToken / unixSocketPath / freeListenAddr
+ ├─ buildSandboxCommand(spec, binary, args)  macOS 套 sandbox-exec
+ ├─ cmd.Env ← 注入工作区相关变量
+ │    NOTE_AI_PLUGIN_WORKSPACE / DATA_DIR / ROOT / TOKEN / OWNER / HOST_*
+ ├─ cmd.Start + waitHealthy(/healthz, 2s)
+ ├─ 启动成功后清空历史 last_error     避免旧失败长期挂在插件卡片上
+ └─ watch()  崩溃指数退避重启，连续 5 次失败自动停用
+```
+
+沙箱边界（`buildSandboxProfile`）：
+
+- `(allow default)` 放行常规系统访问，保证任意语言侧车能启动。
+- `(deny file-read* file-write* (subpath <宿主数据目录>))` 屏蔽宿主数据。
+- 再显式 `allow` 本插件 `WorkspacesDir` 与只读 `RootDir`，让边界精确到「只放行自己」。
+- Unix Socket 单独 `(allow file-write* (literal <socket>))`，否则 bind 报 `operation not permitted`。
+
+设计要点：
+- **黑名单而非白名单**：白名单会误伤 Go/Node 运行时导致 EPERM，黑名单既守住用户数据又兼容任意实现。
+- **路径先解析软链**：macOS `/var` → `/private/var`，不解析会导致策略不命中（`realPath`）。
+- **软链解析要容忍文件不存在**：`runtime.sock` 在 bind 前不存在，`EvalSymlinks` 必然失败；此时须先解析父目录再拼回文件名，否则 `/tmp` 未展开成 `/private/tmp`，策略路径与内核匹配路径不一致，socket 仍被拒。
+- **Unix Socket 需要文件写权限**：socket 建在插件包目录内、处于被 deny 的宿主数据目录之下，`network-bind` 只放行网络动作，bind 还需 vnode 写权限。
+- **owner 以安装态为准**：注入值来自 `State.Owner`，调用方无法覆盖。
+
+## 10. 插件调用宿主能力（网关鉴权）
+
+```
+侧车 → /plugin-bridge/v1/*
+ ├─ Bridge.authorize
+ │    ├─ 校验 X-Plugin-Token 与 X-Plugin-Id 绑定
+ │    ├─ owner 取自安装态（请求头仅一致性校验，不符直接拒绝）
+ │    └─ 逐接口校验 HasPermission
+ ├─ handleContext / handleSessions / handleSession
+ ├─ handleLLMModels / handleHostInfo  只读能力，凭证与目录不外放
+ └─ handleLLMComplete  宿主持有密钥，插件不接触
+```
+
+设计要点：**插件永远拿不到宿主数据目录的真实内容**，只能通过网关按 owner + 权限读取；跨 owner 的 `session_id` 一律 404，不暴露存在性。
+
+权限模型：白名单由 `supportedPermissions` 唯一维护，每个权限必须在网关有对应端点，**不允许「能勾选但无端点」的空权限**；安装时默认全部不授权，撤销后运行中的侧车下次请求即 403，无需重启。授权变更与能力调用由 `AuditLog` 追加写入 `plugin-audit.jsonl`。

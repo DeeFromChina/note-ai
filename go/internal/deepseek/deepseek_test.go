@@ -2,9 +2,11 @@ package deepseek
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"noteai/internal/model"
@@ -105,6 +107,49 @@ func TestCredentialStoreRebindSameIdentityUpdatesInPlace(t *testing.T) {
 	}
 	if credentials.Cookie != "c2" || credentials.Bearer != "b2" {
 		t.Fatalf("expected refreshed credentials, got %+v", credentials)
+	}
+}
+
+func TestBizErrorFromPayloadMarksAuthorizationFailure(t *testing.T) {
+	err := bizErrorFromPayload([]byte(`{"code":40003,"data":null,"msg":"Authorization Failed"}`))
+	if err == nil {
+		t.Fatal("expected authorization failure to surface as an error")
+	}
+	webErr, ok := err.(*WebError)
+	if !ok {
+		t.Fatalf("expected *WebError, got %T", err)
+	}
+	if webErr.Status != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", webErr.Status)
+	}
+	if !strings.Contains(webErr.Message, "重新绑定") {
+		t.Fatalf("expected rebind hint, got %q", webErr.Message)
+	}
+}
+
+func TestBizErrorFromPayloadKeepsOtherBizCodes(t *testing.T) {
+	err := bizErrorFromPayload([]byte(`{"code":40001,"msg":"Bad Request"}`))
+	webErr, ok := err.(*WebError)
+	if !ok {
+		t.Fatalf("expected *WebError, got %T", err)
+	}
+	if webErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", webErr.Status)
+	}
+	if !strings.Contains(webErr.Message, "Bad Request") {
+		t.Fatalf("expected upstream message, got %q", webErr.Message)
+	}
+}
+
+func TestBizErrorFromPayloadIgnoresSuccessfulPayloads(t *testing.T) {
+	for _, raw := range []string{
+		`{"code":0,"data":{"biz_data":{"challenge":{}},"biz_code":0,"biz_msg":""}}`,
+		`{"data":{"biz_data":{"challenge":{}}}}`,
+		`not json at all`,
+	} {
+		if err := bizErrorFromPayload([]byte(raw)); err != nil {
+			t.Fatalf("payload %q should not be an error: %v", raw, err)
+		}
 	}
 }
 

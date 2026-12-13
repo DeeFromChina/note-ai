@@ -2,15 +2,17 @@
 #!/usr/bin/env python3
 """项目知识库同步工具。
 
-三个子命令：
-  --check   比对源文件哈希，报告变更文件与受影响的知识库章节
-  --update  重建 SYMBOLS.md 与 .kb-manifest.json
-  --verify  校验知识库中引用的路径与符号是否真实存在
+四个子命令：
+  --check               比对源文件哈希，报告变更文件与受影响的知识库章节
+  --update              重建 SYMBOLS.md 与 .kb-manifest.json
+  --verify              校验知识库中引用的路径与符号是否真实存在
+  --verify-requirements 校验需求文档的编号、验收标准、实现锚点与索引完整性
 
 用法：
   python3 tools/kb_sync.py --check
   python3 tools/kb_sync.py --update
   python3 tools/kb_sync.py --verify
+  python3 tools/kb_sync.py --verify-requirements
 """
 import argparse
 import hashlib
@@ -30,7 +32,7 @@ MISS_SYNC_THRESHOLD = 3
 SUSTAIN_SECONDS = 1800
 STALE_DAYS = 30
 
-SCAN_DIRS = ["go/cmd", "go/internal", "go/pow-solver", "python/note_ai", "python/tests", "scripts", "tools", "docs"]
+SCAN_DIRS = ["go/cmd", "go/internal", "go/pow-solver", "tools", "docs"]
 SCAN_FILES = [
     "release.sh",
     "go/build.sh",
@@ -41,6 +43,10 @@ SCAN_FILES = [
     "go/internal/web/assets/js/chat.js",
     "go/internal/web/assets/js/deepseek.js",
     "go/internal/web/assets/js/articles.js",
+    "go/internal/web/assets/js/plugins.js",
+    "go/internal/web/assets/js/plugins-market.js",
+    "go/internal/web/assets/js/plugins-center.js",
+    "go/internal/web/assets/js/plugins-panel.js",
     "go/internal/web/assets/js/main.js",
     "go/internal/web/assets/css/base.css",
     "go/internal/web/assets/css/layout.css",
@@ -49,10 +55,9 @@ SCAN_FILES = [
     "go/internal/web/assets/css/chat.css",
     "go/internal/web/assets/css/topic.css",
     "go/internal/web/assets/css/responsive.css",
-    "python/scripts/gen_parity_fixtures.py",
 ]
 DOC_DIRS = ["docs"]
-LOCAL_ONLY_ROOTS = {"docs", "python", "scripts"}
+LOCAL_ONLY_ROOTS = {"docs"}
 SCAN_SUFFIX = {".py", ".js", ".html", ".go", ".sh"}
 SKIP_PARTS = {
     "__pycache__",
@@ -473,8 +478,8 @@ def _clean_path(cell: str) -> str:
 def _unavailable(path_str: str) -> bool:
     """目标位于本地参考目录、且该目录在当前检出中整体缺失时返回 True。
 
-    `docs/`、`python/`、`scripts/` 被 `.gitignore` 排除，不随仓库分发；
-    INDEX.md 等被跟踪文档可以引用它们，但在干净检出里无法校验，
+    `docs/` 被 `.gitignore` 排除，不随仓库分发；
+    INDEX.md 等被跟踪文档可以引用它，但在干净检出里无法校验，
     此时应跳过而非误报断链。
     """
     top = path_str.split("/", 1)[0]
@@ -588,12 +593,20 @@ def cmd_verify():
     return 0
 
 
+def cmd_verify_requirements():
+    """校验需求文档，实现见 tools/req_check.py（按职责拆分，避免单文件超 800 行）。"""
+    import req_check
+    return req_check.verify()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="项目知识库同步工具")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--check", action="store_true", help="检测源码漂移")
     g.add_argument("--update", action="store_true", help="重建符号表与 manifest")
     g.add_argument("--verify", action="store_true", help="校验知识库断链")
+    g.add_argument("--verify-requirements", action="store_true",
+                   help="校验需求文档编号、验收标准、锚点与索引")
     g.add_argument("--ack-remind", action="store_true",
                    help="清除「未同步次数」与提醒状态")
     args = ap.parse_args(argv)
@@ -601,6 +614,8 @@ def main(argv=None):
         return cmd_update()
     if args.check:
         return cmd_check()
+    if args.verify_requirements:
+        return cmd_verify_requirements()
     if args.ack_remind:
         return cmd_ack()
     return cmd_verify()

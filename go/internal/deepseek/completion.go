@@ -140,6 +140,9 @@ func (c *Client) streamCompletion(prompt string, chatSessionID *string, parentMe
 
 	if !strings.Contains(contentType, "text/event-stream") {
 		raw, _ := io.ReadAll(reader)
+		if bizErr := bizErrorFromPayload(raw); bizErr != nil {
+			return bizErr
+		}
 		return &WebError{
 			Message: fmt.Sprintf("unexpected DeepSeek response content-type[%s]: %s", contentType, truncateChars(string(raw), 300)),
 		}
@@ -165,6 +168,9 @@ func (c *Client) streamContinue(chatSessionID string, messageID int64, meta *Str
 
 	if !strings.Contains(contentType, "text/event-stream") {
 		raw, _ := io.ReadAll(reader)
+		if bizErr := bizErrorFromPayload(raw); bizErr != nil {
+			return bizErr
+		}
 		return &WebError{
 			Message: fmt.Sprintf("unexpected DeepSeek response content-type[%s]: %s", contentType, truncateChars(string(raw), 300)),
 		}

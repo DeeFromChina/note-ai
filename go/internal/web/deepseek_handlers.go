@@ -243,9 +243,11 @@ func (s *Server) runHistorySync(jobID, owner string, generateTopics, force bool)
 	importer := deepseek.NewImporter(client, s.linkStore, s.sessionStore, s.topicStore, nil)
 	result, err := importer.Sync(&owner, generateTopics, force)
 	if err != nil {
+		_, code, _ := classifyError(err)
 		s.jobs.finishSync(jobID, &jobState{
 			Status: "failed",
 			Error:  deepseek.FormatSyncError(err),
+			Code:   code,
 		})
 		return
 	}
@@ -271,6 +273,9 @@ func syncStatusPayload(job *jobState) map[string]any {
 		"error":           job.Error,
 		"result":          job.Result,
 		"generate_topics": job.GenerateTopics,
+	}
+	if job.Code != "" {
+		payload["code"] = job.Code
 	}
 	return payload
 }
@@ -314,6 +319,7 @@ func (s *Server) runBrowserLogin(jobID string, port int, timeout float64, headle
 		"",
 		headless,
 		0,
+		func(resolved int) { s.jobs.updateLoginPort(jobID, resolved) },
 	)
 	if err != nil {
 		message := err.Error()
@@ -333,14 +339,14 @@ func (s *Server) runBrowserLogin(jobID string, port int, timeout float64, headle
 		s.jobs.finishLogin(jobID, &jobState{
 			Status: "failed",
 			Error:  "凭证写入失败: " + err.Error(),
-			Port:   port,
+			Port:   result.Port,
 		})
 		return
 	}
 	s.resetDeepseek()
 	s.jobs.finishLogin(jobID, &jobState{
 		Status:    "success",
-		Port:      port,
+		Port:      result.Port,
 		HasBearer: strings.TrimSpace(result.Credentials.Bearer) != "",
 		HasCookie: strings.TrimSpace(result.Credentials.Cookie) != "",
 	})
@@ -380,11 +386,6 @@ func loginStatusPayload(job *jobState) map[string]any {
 }
 
 func writeDeepseekError(w http.ResponseWriter, err error) {
-	status := http.StatusBadGateway
-	if webErr, ok := err.(*deepseek.WebError); ok {
-		if webErr.Status == http.StatusUnauthorized || webErr.Status == http.StatusForbidden {
-			status = http.StatusUnauthorized
-		}
-	}
-	writeJSON(w, status, map[string]any{"error": err.Error()})
+	status, code, message := classifyError(err)
+	writeJSON(w, status, errorPayload(code, message))
 }

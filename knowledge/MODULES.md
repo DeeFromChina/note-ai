@@ -1,6 +1,6 @@
 # 模块边界（MODULES）
 
-<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/updater.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/assets/css/article.css, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/articles.js, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/server.go, python/note_ai/web_app.py, release.sh -->
+<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/updater.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/plugins-center.js, go/internal/web/assets/js/plugins-market.js, go/internal/web/assets/js/plugins-panel.js, go/internal/web/assets/js/plugins.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/index.html, go/internal/web/partials/main-column.html, go/internal/web/partials/overlays.html, go/internal/web/partials/plugin-panel.html, go/internal/web/partials/sidebar.html, go/internal/web/partials/view-chat.html, go/internal/web/server.go, release.sh -->
 
 > 每个模块一行：**职责边界 / 依赖方向 / 对外符号**。设计理由与调用时序见 FLOWS.md。
 
@@ -10,8 +10,18 @@
 |---|---|
 | 职责 | 解析启动参数、确定根目录与数据目录、校验数据格式、装配 Server、监听端口、打开浏览器 |
 | 依赖 | config、dataformat、web、version |
-| 对外符号 | `main`、`listen`、`defaultDataDir`、`bundleRoot`、`ensureDataFormat` |
+| 对外符号 | `main`、`listen`、`defaultDataDir`、`bundleRoot`、`ensureDataFormat`、`openInBrowser`、`findRunningInstance` |
 | 边界 | 只做"装配与启动"，不承载业务逻辑 |
+
+文件分工：
+
+| 文件 | 负责 |
+|---|---|
+| main.go | 参数解析、目录解析、数据格式校验、服务装配与监听、浏览器打开、已有实例探测 |
+| launcher_darwin.go | macOS `.app` 启动器：探测/拉起后台服务（`-daemon=true`）、脱离会话、并发锁、失败弹窗 |
+| launcher_other.go | 非 macOS 平台空实现，保证跨平台编译 |
+
+macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的 `LSUIElement=true` 让应用不出现在 Dock，主进程只做一次性启动器（拉起 `-daemon=true` 的后台服务后立刻退出），因此每次双击图标都是一次全新启动，不依赖 LaunchServices 的 `reopen` 事件——纯 Go 进程没有 NSApplication 事件循环，收不到该事件。
 
 ## 2. 迁移工具（go/cmd/note-ai-migrate）
 
@@ -41,22 +51,35 @@
 | deepseek_handlers.go | 账号、登录、凭据校验、同步 |
 | version_handlers.go | 版本与更新状态 |
 | jobs.go | 登录 / 同步后台任务状态 |
-| embed.go | `go:embed` 内嵌 index.html 与 assets |
+| embed.go | `go:embed` 内嵌页面与 assets；`renderPage` 用 `text/template` 组合骨架与区域片段，`-dev` 下每次请求重读磁盘 |
+
+页面模板分工（`index.html` 只是骨架，区域内容在 `partials/` 下，由 `{{template}}` 引入；每个区域对应 `requirements/regions/` 一份契约）：
+
+| 文件 | 负责 |
+|---|---|
+| go/internal/web/index.html | 骨架：`<head>`、`<body>`、区域占位与脚本；不含任何区域内容 |
+| go/internal/web/partials/overlays.html | 全局浮层区：登录浮层、各类菜单与模态框、`#toast` |
+| go/internal/web/partials/sidebar.html | 左侧栏：品牌、新建主题、会话列表、账号区 |
+| go/internal/web/partials/main-column.html | 中间列容器，只引用对话视图；稿件与文章视图由插件提供 |
+| go/internal/web/partials/view-chat.html | 对话视图 `#workspace` |
+| go/internal/web/partials/plugin-panel.html | 右侧插件面板 `#plugin-browser` |
 
 前端资源分工（`assets/` 由 `embed.go` 的 `all:assets` 整体内嵌，`index.html` 按顺序引入）：
 
 | 文件 | 负责 |
 |---|---|
 | go/internal/web/assets/js/state.js | 全局状态 `state` 与 DOM 元素缓存 `elements` |
-| go/internal/web/assets/js/core.js | `boot` / `resolveSession` / 认证 / `apiFetch` / `onSubmit` 等基础逻辑 |
+| go/internal/web/assets/js/core.js | `boot` / `resolveSession` / 认证 / `apiFetch` / `onSubmit` 等基础逻辑；并承载全局通用 UI 工具 `toast`、`openConfirmModal`、`closeConfirmModal` |
 | go/internal/web/assets/js/sessions.js | 会话列表、时间分组、分页加载、会话菜单 |
 | go/internal/web/assets/js/chat.js | 消息渲染、Markdown、问答导航、主题面板、会话增删改 |
 | go/internal/web/assets/js/deepseek.js | DeepSeek 账号与登录、凭据、同步任务、LLM 配置 |
-| go/internal/web/assets/js/articles.js | 稿件工作台、文章生成拆分、段落批注、排期发布 |
+| go/internal/web/assets/js/plugins.js | 插件宿主桥接：`installPluginHost`、`refreshPlugins`、`renderPluginNav`、`loadPluginAssets` 与导航注入 |
+| go/internal/web/assets/js/plugins-market.js | 插件安装与详情：`openPluginModal`、`togglePlugin`、`uninstallPlugin`、`installPluginFromFile` |
+| go/internal/web/assets/js/plugins-center.js | 插件中心（伪浏览器固定首 tab）：`ensurePinnedPanelTab`、`activatePanelCenter`、`panelCenterCard`、`panelCenterShell` |
+| go/internal/web/assets/js/plugins-panel.js | 右侧伪浏览器面板：`openPanelTab`、`renderPanelFrame`、`syncPluginPanel`、`bindPluginResizer`、iframe 隔离与 RPC |
 | go/internal/web/assets/js/main.js | 仅调用 `boot()`，必须最后加载 |
 | go/internal/web/assets/css/base.css | 变量、重置、滚动条、品牌标记 |
-| go/internal/web/assets/css/layout.css | 页面骨架、侧边导航、稿件列表与表单 |
-| go/internal/web/assets/css/article.css | 文章视图、改稿子会话、批注、模态框基础 |
+| go/internal/web/assets/css/layout.css | 页面骨架、侧边导航与表单 |
 | go/internal/web/assets/css/sidebar.css | 侧边栏、账号菜单、会话项、聊天/主题面板骨架 |
 | go/internal/web/assets/css/chat.css | 引导卡片、消息气泡、Markdown 渲染、输入区 |
 | go/internal/web/assets/css/topic.css | 主题面板、大纲树、模态框与表单按钮 |
@@ -155,21 +178,37 @@
 | updater.go | 全量归纳 `Update`，以及 token 预算等共用辅助 |
 | digest.go | 增量分块归纳：`DigestIncremental`、`splitDigestChunks`、`mergeDigestDocument` |
 
-## 9.5 article（go/internal/article）
+## 9.5 article（已移交插件）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 稿件工作台业务层：从会话归纳生成文章、单会话多稿件拆分、段落正文更新、排期状态流转、改稿子会话、Markdown 导出 |
-| 依赖 | llm、model、store |
-| 对外符号 | `Service`、`NewService`、`Service.Generate`、`Service.Split`、`Service.Regenerate`、`Service.UpdateSegment`、`Service.UpdatePlan`、`Service.Revise`、`Service.Markdown` |
-| 边界 | 只读写 `data/articles/` 下的稿件文件，**不改动** `sessions/` 与 `topics/`；改稿子会话存于稿件自身 `SubChat`，与源会话隔离 |
+| 现状 | 宿主不再包含 `go/internal/article` 包与稿件后端栈，全部稿件业务由插件 `note-ai.article-workspace` 侧车实现 |
+| 宿主保留的能力 | 会话读取与 LLM 调用，经 `/plugin-bridge/v1` 网关按权限白名单开放 |
+| 边界 | 宿主不再读写 `data/articles/`；插件在自己的工作区 `workspaces/note-ai.article-workspace/` 内闭环 |
+
+## 9.6 plugin（go/internal/plugin）
+
+| 项 | 内容 |
+|---|---|
+| 职责 | 插件运行时：清单解析与校验、插件包安装/卸载、侧车进程守护、宿主能力网关、前端插件管理接口与业务代理 |
+| 依赖 | model、store（经 BridgeDeps 注入）、dataformat |
+| 对外符号 | `Manifest`、`Registry`、`Supervisor`、`Bridge`、`API`、`CompareVersions` |
+| 边界 | 宿主只提供数据读取、用户上下文与 LLM 代调用；插件业务逻辑全部在插件自身的独立项目里，宿主不内置任何插件功能 |
 
 文件分工：
 
 | 文件 | 负责 |
 |---|---|
-| article.go | 归纳映射、段落构建、生成/拆分/重新生成、段落与排期更新、改稿、Markdown 导出 |
-| article_test.go | 纯函数测试：状态映射、去重、兜底段落、Markdown 导出 |
+| manifest.go | 清单结构、字段校验、权限白名单、挂载点类型、版本下限与语义化版本比较 |
+| registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与授权更新、路径穿越防护；插件包（`plugins/<id>`）与工作区（`workspaces/<id>`）分离，记录 owner / 来源 / 信任标记，支持安装包 SHA-256 校验 |
+| supervisor.go | 侧车启动、Unix Socket / TCP 传输、健康检查、崩溃退避重启、优雅终止；注入工作区环境变量并套上平台沙箱 |
+| sandbox.go / sandbox_darwin.go / sandbox_other.go | 插件进程文件系统边界：macOS 用 `sandbox-exec` 黑名单策略屏蔽宿主数据目录，仅放行本插件工作区；非 macOS 为空实现 |
+| bridge.go | 宿主能力网关 `/plugin-bridge/v1/*`：token 鉴权、端点级权限校验、owner 隔离（owner 以安装态为准，不信任请求头）、会话列表与详情、LLM 代调用、模型清单、宿主信息 |
+| audit.go | 插件能力审计：授权 / 撤销 / 调用三类记录以 JSONL 追加写入数据目录，提供按插件倒序读取与调用计数 |
+| api.go | 宿主管理接口 `/api/plugins/*`：列表、三种安装入口（中心/地址/文件）、启停、设置、授权、静态资源、业务代理；另有 `/api/plugin-center/catalog` 目录拉取 |
+| procattr_unix.go / procattr_windows.go | 跨平台进程组属性，保证终止时能带走子进程 |
+| plugin_test.go | 清单解析、安装卸载、路径穿越、侧车启动、网关鉴权与接口测试 |
+| sandbox_darwin_test.go | 沙箱边界专项测试：验证插件进程读不到宿主数据、写不了宿主目录、仅能读写自身工作区 |
 
 ## 10. dataformat（go/internal/dataformat）
 
@@ -177,18 +216,20 @@
 |---|---|
 | 职责 | 数据格式版本标记：读写 `.data-version.json`、检测旧格式、给出迁移提示；并集中定义数据目录的磁盘布局名 |
 | 依赖 | 无 |
-| 对外符号 | `CurrentSchema`、`Read`、`Write`、`EnsureCurrent`、`HasLegacySessions`、`SessionsDir`、`TopicsDir`、`ArticlesDir` |
+| 对外符号 | `CurrentSchema`、`Read`、`Write`、`EnsureCurrent`、`HasLegacySessions`、`SessionsDir`、`TopicsDir`、`ArticlesDir`、`PluginsDir`、`WorkspacesDir`、`PluginWorkspaceDir` |
 | 边界 | 只判断"能不能启动"，不做实际迁移（迁移在 cmd/note-ai-migrate） |
 
 关键常量：`CurrentSchema = 2`、`MarkerFileName = ".data-version.json"`、`LegacySchema = 1`。
 
-磁盘布局契约常量：`SessionsDirName`、`TopicsDirName`、`ArticlesDirName`、`ArchiveDirName`。这三个名字被 store（读写）、migrate（归档）、dataformat（旧格式检测）共同依赖，**必须以此处为唯一事实来源**，不要在其他包内重复写字面量。
+磁盘布局契约常量：`SessionsDirName`、`TopicsDirName`、`ArticlesDirName`、`PluginsDirName`、`WorkspacesDirName`、`ArchiveDirName`。这些名字被 store（读写）、migrate（归档）、plugin（安装与工作区）、dataformat（旧格式检测）共同依赖，**必须以此处为唯一事实来源**，不要在其他包内重复写字面量。
+
+插件相关布局：`plugins/<id>` 是插件包目录（可整体替换），`workspaces/<id>` 是插件工作区（`state.json` + `data/`，升级不丢），二者分离由 `PluginsDirName` / `WorkspacesDirName` / `PluginWorkspaceDir` 定义。
 
 ## 11. config（go/internal/config）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 读取 `.env` 与环境变量，生成 `Settings` |
+| 职责 | 读取 `.env` 与环境变量，生成 `Settings`（含 `PluginCenterURL`） |
 | 依赖 | 无 |
 | 对外符号 | `Settings`、`FromEnv`、`LoadDotEnv` |
 | 边界 | 只做配置加载与默认值填充 |
@@ -208,20 +249,3 @@
 | 依赖 | 无（独立 go.mod） |
 | 对外符号 | `Challenge`、`Solve`、`DeepSeekHash` |
 | 边界 | 可单独构建与基准测试，不依赖主模块 |
-
-## 14. Python 参考实现（python/note_ai）
-
-| 项 | 内容 |
-|---|---|
-| 职责 | Go 版的历史行为参考：曾用于对照接口与数据格式 |
-| 依赖 | 独立 pyproject.toml |
-| 对外符号 | `create_app`、`NoteAIWebApp`、`main` |
-| 边界 | **本地参考物，不入库、不发布、不参与 CI** |
-
-重要事实（避免误判）：
-
-- `python/` 被 `.gitignore` 显式排除，标注为 "local-only reference material (not published)"，**git 跟踪文件数为 0**。
-- `go/build.sh` 不打包它，`release.sh` 不涉及它，GitHub Actions 不运行它。
-- 因此它**不能**充当"持续对齐基准"——没有版本控制与 CI 保障的代码无法保证与 Go 版同步。
-- 其前端 `python/note_ai/web/` 停留在旧版本（缺少 `update-pill`、`chat-nav` 等组件），已与 `go/internal/web/` 实质分叉。
-- 结论：修改 Go 版时**无需**同步此目录；如需复用其中逻辑，应先评估是否值得迁移进主仓。

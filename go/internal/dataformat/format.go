@@ -24,7 +24,11 @@ const (
 	SessionsDirName = "sessions"
 	TopicsDirName   = "topics"
 	ArticlesDirName = "articles"
-	ArchiveDirName  = "_legacy"
+	PluginsDirName  = "plugins"
+	// WorkspacesDirName 存放每个插件的工作区：安装态（state.json）与用户数据。
+	// 与 PluginsDirName（可整体替换的插件包）分离，保证升级/重装插件不会丢用户数据。
+	WorkspacesDirName = "workspaces"
+	ArchiveDirName    = "_legacy"
 )
 
 func SessionsDir(dataDir string) string {
@@ -37,6 +41,20 @@ func TopicsDir(dataDir string) string {
 
 func ArticlesDir(dataDir string) string {
 	return filepath.Join(dataDir, ArticlesDirName)
+}
+
+func PluginsDir(dataDir string) string {
+	return filepath.Join(dataDir, PluginsDirName)
+}
+
+// WorkspacesDir 返回插件工作区根目录（每个插件一个子目录）。
+func WorkspacesDir(dataDir string) string {
+	return filepath.Join(dataDir, WorkspacesDirName)
+}
+
+// PluginWorkspaceDir 返回指定插件的工作区目录，是插件唯一被允许读写的宿主目录。
+func PluginWorkspaceDir(dataDir, pluginID string) string {
+	return filepath.Join(WorkspacesDir(dataDir), pluginID)
 }
 
 type Marker struct {

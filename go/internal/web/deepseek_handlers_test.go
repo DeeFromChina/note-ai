@@ -104,6 +104,22 @@ func TestSyncWithoutCredentialsFailsAsJob(t *testing.T) {
 	}
 }
 
+func TestSyncStatusPayloadExposesAuthCode(t *testing.T) {
+	authFailed := syncStatusPayload(&jobState{
+		Status: "failed",
+		Error:  "DeepSeek 授权已过期，请重新绑定账号",
+		Code:   deepseekAuthRequiredCode,
+	})
+	if authFailed["code"] != deepseekAuthRequiredCode {
+		t.Fatalf("expected auth code, got %v", authFailed["code"])
+	}
+
+	plain := syncStatusPayload(&jobState{Status: "failed", Error: "boom"})
+	if _, ok := plain["code"]; ok {
+		t.Fatalf("plain failure must not expose code: %v", plain)
+	}
+}
+
 func TestLoginStatusPayloadShapes(t *testing.T) {
 	running := loginStatusPayload(&jobState{Status: "running", Port: 9222})
 	if running["port"] != 9222 {

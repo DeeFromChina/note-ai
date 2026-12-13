@@ -7,10 +7,9 @@ Thumbs.db
 
 # local-only reference material (not published)
 docs/
-python/
 scripts/
 
-# python reference implementation
+# python helper scripts (tools/kb_sync.py, tools/e2e_plugin_ui.py, go/assets/icon/make_icon.py)
 .venv/
 __pycache__/
 *.pyc
@@ -22,13 +21,18 @@ __pycache__/
 *.pem
 *.key
 
+# private implementations (paid plugin features, never commit to the public repo)
+# 规则见 project_rules.md「私有代码与开源仓分离（付费功能不入公开仓库）」
+private/
+plugins-private/
+
 # local runtime data (contains real conversations, never commit)
 # schema 1 与 schema 2 的结构都整体忽略：
 #   schema 1: sessions/*.json
 #   schema 2: sessions/<id>/meta.json、sessions/<id>/segments/*.jsonl、sessions/_legacy/
 go/data/
 data/
-python/data/
+.devdata/
 
 # build output
 dist/

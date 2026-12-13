@@ -45,38 +45,6 @@ type TopicDocument struct {
 	DigestedSeq     int64         `json:"digested_seq"`
 }
 
-type ArticleSegment struct {
-	Origin  string `json:"origin"`
-	MD      string `json:"md"`
-	Intent  string `json:"intent"`
-	Comment string `json:"comment"`
-	Advice  string `json:"advice"`
-}
-
-type ArticleSubMessage struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-}
-
-type ArticlePlan struct {
-	Channel string `json:"channel"`
-	At      string `json:"at"`
-	Status  string `json:"status"`
-}
-
-type Article struct {
-	ID              string              `json:"id"`
-	Title           string              `json:"title"`
-	SourceSessionID string              `json:"source_session_id"`
-	SourceLabel     string              `json:"source_label"`
-	Status          string              `json:"status"`
-	Written         int                 `json:"written"`
-	Segments        []ArticleSegment    `json:"segments"`
-	SubChat         []ArticleSubMessage `json:"sub_chat"`
-	Plan            *ArticlePlan        `json:"plan,omitempty"`
-	UpdatedAt       string              `json:"updated_at"`
-}
-
 type SessionRecord struct {
 	SessionID string        `json:"session_id"`
 	Title     string        `json:"title"`
@@ -84,6 +52,28 @@ type SessionRecord struct {
 	Messages  []ChatMessage `json:"messages"`
 	Pinned    *bool         `json:"pinned,omitempty"`
 	UpdatedAt string        `json:"updated_at,omitempty"`
+}
+
+// SessionSummary 是宿主与插件共享的会话摘要视图。
+type SessionSummary struct {
+	SessionID string `json:"session_id"`
+	Title     string `json:"title"`
+	UpdatedAt string `json:"updated_at"`
+	Turns     int    `json:"turns"`
+	Preview   string `json:"preview"`
+	Pinned    bool   `json:"pinned"`
+}
+
+// CompletionRequest 是插件经由宿主网关发起 LLM 调用的请求体。
+type CompletionRequest struct {
+	Messages    []LLMMessage `json:"messages"`
+	Temperature float64      `json:"temperature"`
+	MaxTokens   int          `json:"max_tokens"`
+}
+
+type LLMMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
 
 func NewChatMessage(role, content string) ChatMessage {

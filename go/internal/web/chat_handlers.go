@@ -12,6 +12,8 @@ import (
 	"noteai/internal/responses"
 )
 
+const deepseekAuthRequiredCode = "deepseek_auth_required"
+
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -132,7 +134,10 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, sessionID, m
 	})
 	if err != nil {
 		if !closed {
-			writeEvent("error", map[string]any{"error": err.Error()})
+			status, code, message := classifyError(err)
+			payload := errorPayload(code, message)
+			payload["status"] = status
+			writeEvent("error", payload)
 		}
 		return
 	}
@@ -144,22 +149,34 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, sessionID, m
 }
 
 func (s *Server) writeChatError(w http.ResponseWriter, err error) {
+	status, code, message := classifyError(err)
+	writeJSON(w, status, errorPayload(code, message))
+}
+
+func errorPayload(code, message string) map[string]any {
+	payload := map[string]any{"error": message}
+	if code != "" {
+		payload["code"] = code
+	}
+	return payload
+}
+
+func classifyError(err error) (int, string, string) {
 	var webErr *deepseek.WebError
 	switch {
 	case errors.As(err, &webErr):
-		status := http.StatusBadGateway
-		if webErr.Status == 401 || webErr.Status == 403 {
-			status = http.StatusUnauthorized
+		if webErr.Status == http.StatusUnauthorized || webErr.Status == http.StatusForbidden {
+			return http.StatusForbidden, deepseekAuthRequiredCode, webErr.Error()
 		}
-		writeJSON(w, status, map[string]any{"error": webErr.Error()})
+		return http.StatusBadGateway, "", webErr.Error()
 	case errors.Is(err, chat.ErrNoDeepSeekCredentials):
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error()})
+		return http.StatusBadGateway, "", err.Error()
 	case errors.Is(err, chat.ErrForeignOwner):
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
+		return http.StatusForbidden, "", err.Error()
 	case errors.Is(err, chat.ErrEmptySessionID), errors.Is(err, chat.ErrEmptyQuestion):
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return http.StatusBadRequest, "", err.Error()
 	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return http.StatusInternalServerError, "", err.Error()
 	}
 }
 

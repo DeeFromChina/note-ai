@@ -10,6 +10,7 @@ import (
 type jobState struct {
 	Status         string
 	Error          string
+	Code           string
 	Result         any
 	GenerateTopics bool
 	Port           int
@@ -56,6 +57,16 @@ func (m *jobManager) finishLogin(jobID string, state *jobState) {
 	defer m.mu.Unlock()
 	state.FinishedAt = time.Now()
 	m.login[jobID] = state
+}
+
+func (m *jobManager) updateLoginPort(jobID string, port int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job, ok := m.login[jobID]
+	if !ok || job.Status != "running" {
+		return
+	}
+	job.Port = port
 }
 
 func (m *jobManager) loginStatus(jobID string) (*jobState, bool) {

@@ -1,19 +1,23 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 
-	"noteai/internal/article"
 	"noteai/internal/auth"
 	"noteai/internal/chat"
 	"noteai/internal/config"
 	"noteai/internal/deepseek"
+	"noteai/internal/llm"
+	"noteai/internal/model"
+	"noteai/internal/plugin"
 	"noteai/internal/store"
 	"noteai/internal/update"
+	"noteai/internal/version"
 )
 
 const LocalOwner = "local"
@@ -23,14 +27,7 @@ const (
 	DefaultLLMModel   = "gpt-4o-mini"
 )
 
-type SessionSummary struct {
-	SessionID string `json:"session_id"`
-	Title     string `json:"title"`
-	UpdatedAt string `json:"updated_at"`
-	Turns     int    `json:"turns"`
-	Preview   string `json:"preview"`
-	Pinned    bool   `json:"pinned"`
-}
+type SessionSummary = model.SessionSummary
 
 type Server struct {
 	settings        config.Settings
@@ -40,8 +37,6 @@ type Server struct {
 	credentialStore *deepseek.CredentialStore
 	linkStore       *deepseek.LinkStore
 	chatService     *chat.Service
-	articleService  *article.Service
-	articleStore    *store.ArticleStore
 	llmConfigStore  *store.LLMConfigStore
 	llmSettings     config.Settings
 	llmMu           sync.Mutex
@@ -56,6 +51,11 @@ type Server struct {
 	deepseekCache   *deepseek.Client
 	managerCache    *deepseek.SessionManager
 	chatAnswerer    chat.Answerer
+	pluginRegistry  *plugin.Registry
+	pluginSup       *plugin.Supervisor
+	pluginBridge    *plugin.Bridge
+	pluginAPI       *plugin.API
+	pluginAudit     *plugin.AuditLog
 	mux             *http.ServeMux
 }
 
@@ -76,11 +76,6 @@ func NewServer(settings config.Settings) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	articleStore, err := store.NewArticleStore(settings.DataDir)
-	if err != nil {
-		return nil, err
-	}
-
 	s := &Server{
 		settings:        settings,
 		sessionStore:    sessions,
@@ -92,14 +87,66 @@ func NewServer(settings config.Settings) (*Server, error) {
 		notifyStore:     notifyStore,
 		bootID:          newBootID(),
 		jobs:            newJobManager(),
-		articleStore:    articleStore,
 		llmConfigStore:  store.NewLLMConfigStore(settings.DataDir),
 	}
 	s.settings = applyLLMConfig(s.settings, s.llmConfigStore)
 	s.llmSettings = s.settings
 	s.rebuildLLMServices()
+
+	registry, err := plugin.NewRegistry(settings.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	s.pluginRegistry = registry
+	s.pluginSup = plugin.NewSupervisor(registry, version.Current())
+	s.pluginSup.SetDataDir(settings.DataDir)
+	s.pluginAudit = plugin.NewAuditLog(settings.DataDir)
+	s.pluginBridge = plugin.NewBridge(plugin.BridgeDeps{
+		HostVersion: version.Current(),
+		Locale:      "zh-CN",
+		Sessions:    sessions,
+		Topics:      topics,
+		LLM:         func() llm.Client { return chat.DefaultClient(s.currentLLMSettings()) },
+		Models: func() ([]string, error) {
+			current := s.currentLLMSettings()
+			return llm.ListModels(current.BaseURL, current.APIKey, current.TimeoutSeconds)
+		},
+		DataDir: settings.DataDir,
+		Audit:   s.pluginAudit,
+	}, registry, s.pluginSup)
+	s.pluginAPI = plugin.NewAPI(registry, s.pluginSup, s.currentUser)
+	s.pluginAPI.SetPluginCenter(settings.PluginCenterURL)
+	s.pluginAPI.SetAudit(s.pluginAudit)
+
 	s.mux = s.buildMux()
 	return s, nil
+}
+
+// SetPluginHostURL 在监听端口确定后告知插件运行时宿主网关地址。
+func (s *Server) SetPluginHostURL(baseURL string) {
+	if s.pluginSup != nil {
+		s.pluginSup.SetBridge(baseURL, "")
+	}
+}
+
+// StartPlugins 启动所有已启用且授权有效的插件，供宿主启动时预热。
+func (s *Server) StartPlugins(owner string) {
+	if s.pluginSup == nil {
+		return
+	}
+	for _, item := range s.pluginRegistry.List() {
+		if !item.State.Enabled {
+			continue
+		}
+		_, _ = s.pluginSup.Start(context.Background(), item.Manifest.ID, owner)
+	}
+}
+
+// ShutdownPlugins 停止所有插件侧车进程。
+func (s *Server) ShutdownPlugins() {
+	if s.pluginSup != nil {
+		s.pluginSup.Shutdown()
+	}
 }
 
 func applyLLMConfig(settings config.Settings, llmStore *store.LLMConfigStore) config.Settings {
@@ -140,8 +187,6 @@ func (s *Server) rebuildLLMServices() {
 	s.llmMu.Lock()
 	defer s.llmMu.Unlock()
 	s.chatService = chat.NewService(s.llmSettings, nil, s.chatManager, s.sessionStore, s.topicStore)
-	s.articleService = article.NewService(chat.DefaultClient(s.llmSettings), s.sessionStore, s.topicStore, s.articleStore)
-	s.articleService.SetMaxTokens(s.llmSettings.MaxTokens)
 }
 
 func (s *Server) updateLLMSettings(apply func(*config.Settings)) {
@@ -149,8 +194,6 @@ func (s *Server) updateLLMSettings(apply func(*config.Settings)) {
 	defer s.llmMu.Unlock()
 	apply(&s.llmSettings)
 	s.chatService = chat.NewService(s.llmSettings, nil, s.chatManager, s.sessionStore, s.topicStore)
-	s.articleService = article.NewService(chat.DefaultClient(s.llmSettings), s.sessionStore, s.topicStore, s.articleStore)
-	s.articleService.SetMaxTokens(s.llmSettings.MaxTokens)
 }
 
 func (s *Server) currentLLMSettings() config.Settings {
@@ -163,12 +206,6 @@ func (s *Server) llmChat() *chat.Service {
 	s.llmMu.Lock()
 	defer s.llmMu.Unlock()
 	return s.chatService
-}
-
-func (s *Server) llmArticles() *article.Service {
-	s.llmMu.Lock()
-	defer s.llmMu.Unlock()
-	return s.articleService
 }
 
 func (s *Server) chatManager() chat.Answerer {
@@ -297,7 +334,8 @@ func (s *Server) resetDeepseek() {
 func (s *Server) buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		// app 字段让重复启动的进程能确认对端确实是 note-ai，而不是别的服务占了同一端口。
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "note-ai"})
 	})
 	mux.HandleFunc("/api/auth/me", s.handleAuthMe)
 	mux.HandleFunc("/api/auth/register", s.handleRegister)
@@ -313,13 +351,17 @@ func (s *Server) buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/deepseek/login", s.handleDeepseekLogin)
 	mux.HandleFunc("/api/deepseek/login/", s.handleDeepseekLoginJob)
 	mux.HandleFunc("/api/session/", s.handleSession)
-	mux.HandleFunc("/api/articles", s.handleArticles)
-	mux.HandleFunc("/api/article/", s.handleArticle)
 	mux.HandleFunc("/api/chat", s.handleChat)
 	mux.HandleFunc("/api/llm/config", s.handleLLMConfig)
 	mux.HandleFunc("/api/llm/models", s.handleLLMModels)
 	mux.HandleFunc("/v1/responses", s.handleResponses)
 	mux.HandleFunc("/api/v1/responses", s.handleResponses)
+	if s.pluginAPI != nil {
+		s.pluginAPI.Register(mux)
+	}
+	if s.pluginBridge != nil {
+		s.pluginBridge.Register(mux)
+	}
 	mux.HandleFunc("/", s.handleIndex)
 	return mux
 }
@@ -380,81 +422,11 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listSessions(owner string) []SessionSummary {
-	metas := s.sessionStore.ListMetas(owner)
-	summaries := make([]SessionSummary, 0, len(metas))
-
-	for _, meta := range metas {
-		topicDoc, _ := s.topicStore.Load(owner, meta.SessionID)
-
-		title := strings.TrimSpace(meta.Title)
-		if title == "" {
-			if topicDoc != nil {
-				title = topicDoc.Title
-			} else {
-				title = meta.SessionID
-			}
-		}
-
-		updatedAt := store.LatestLocalActivity(meta.UpdatedAt, meta.LastMessageAt)
-		if updatedAt == "" && topicDoc != nil {
-			updatedAt = topicDoc.UpdatedAt
-		}
-
-		turns := meta.AssistantTurns
-		if topicDoc != nil {
-			turns = topicDoc.Turns
-		}
-
-		summaries = append(summaries, SessionSummary{
-			SessionID: meta.SessionID,
-			Title:     title,
-			UpdatedAt: updatedAt,
-			Turns:     turns,
-			Preview:   truncateRunes(meta.LastPreview, 80),
-			Pinned:    meta.Pinned,
-		})
-	}
-
-	sortSummaries(summaries)
-	return summaries
-}
-
-func sortSummaries(items []SessionSummary) {
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && lessSummary(items[j], items[j-1]); j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
-}
-
-func lessSummary(a, b SessionSummary) bool {
-	if a.Pinned != b.Pinned {
-		return a.Pinned
-	}
-	aKey := store.SortKey(a.UpdatedAt)
-	bKey := store.SortKey(b.UpdatedAt)
-	if !aKey.Equal(bKey) {
-		return aKey.After(bKey)
-	}
-	return strings.Compare(a.SessionID, b.SessionID) < 0
+	return store.BuildSessionSummaries(s.sessionStore, s.topicStore, owner)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	serveEmbedded(w, r, "index.html")
-}
-
-func truncateRunes(value string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	count := 0
-	for index := range value {
-		if count == limit {
-			return value[:index]
-		}
-		count++
-	}
-	return value
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

@@ -10,6 +10,8 @@
   --accent-strong: #3d5bf0;
   --accent-soft: #eff3ff;
   --danger: #e5484d;
+  --ok: #0f7b4f;
+  --ok-soft: #e9f7ef;
   --shadow: 0 6px 24px rgba(31, 34, 41, 0.08);
   --radius-xl: 16px;
   --radius-lg: 12px;
@@ -17,6 +19,8 @@
   --radius-sm: 8px;
   --sidebar-width: 260px;
   --topic-width: 340px;
+  --browser-width: 360px;
+  --chat-main-min-width: 575px;
   --scrollbar-thumb: #dcdfe4;
   --scrollbar-thumb-hover: #c4c8ce;
 }

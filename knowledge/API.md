@@ -1,9 +1,10 @@
-<!-- kb-sources: go/internal/web/auth_handlers.go, go/internal/web/chat_handlers.go, go/internal/web/deepseek_handlers.go, go/internal/web/jobs.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/version_handlers.go, python/note_ai/web_app.py -->
 
 
-e# HTTP 接口清单（API）
+# HTTP 接口清单（API）
 
-> 路由注册总表见 `go/internal/web/server.go` 的 `buildMux`。Go 与 Python 两版接口保持一致。
+<!-- kb-sources: go/internal/plugin/api.go, go/internal/plugin/bridge.go, go/internal/web/auth_handlers.go, go/internal/web/chat_handlers.go, go/internal/web/deepseek_handlers.go, go/internal/web/jobs.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/version_handlers.go -->
+
+> 路由注册总表见 `go/internal/web/server.go` 的 `buildMux`。
 
 ## 鉴权约定
 
@@ -103,6 +104,39 @@ e# HTTP 接口清单（API）
 | GET | /api/article/{id}/markdown | 导出 Markdown 正文 | handleArticle |
 
 稿件读写全部落在 `data/articles/`，与 `sessions/`、`topics/` 互不影响。
+
+## 4.6 插件管理
+
+宿主管理接口由 `go/internal/plugin/api.go` 的 `API.Register` 挂载。
+
+| 方法 | 路径 | 说明 | 处理符号 |
+|---|---|---|---|
+| GET | /api/plugins | 已安装插件列表（含来源 `source`、信任标记 `trust` 与沙箱状态 `sandbox`） | handlePlugins |
+| POST | /api/plugins?center=1&id=… | 从插件中心安装（按目录摘要校验，`trust=verified`） | handleInstallFromCenter |
+| POST | /api/plugins?url=… | 用户输入插件地址安装（`trust=unverified`） | handleInstallFromURL |
+| POST | /api/plugins | multipart 上传插件包安装（`trust=unverified`） | handleInstallUpload |
+| GET | /api/plugin-center/catalog | 代理拉取插件中心目录 | handleCatalog |
+| * | /api/plugins/{id}/… | 插件详情、启停、设置、授权、卸载、静态资源与业务代理 | handlePlugin |
+
+插件侧车回调宿主能力的网关前缀为 `/plugin-bridge/v1`（`go/internal/plugin/bridge.go`）：
+
+| 方法 | 路径 | 说明 | 处理符号 |
+|---|---|---|---|
+| GET | /plugin-bridge/v1/context | 插件运行上下文（owner、权限、设置、授权状态） | handleContext |
+| GET | /plugin-bridge/v1/sessions | 会话列表（需 `sessions.read`） | handleSessions |
+| GET | /plugin-bridge/v1/sessions/{id}/… | 标题 / 消息 / 归纳文档（需 `sessions.read`） | handleSession |
+| POST | /plugin-bridge/v1/llm/complete | 代调用模型（需 `llm.complete`，密钥由宿主持有） | handleLLMComplete |
+| GET | /plugin-bridge/v1/llm/models | 可用模型清单（需 `llm.models`，只回模型名） | handleLLMModels |
+| GET | /plugin-bridge/v1/host/info | 宿主版本 / 语言 / 授权状态（需 `host.info`） | handleHostInfo |
+
+网关鉴权：`X-Plugin-Token` + `X-Plugin-Id` 绑定校验；owner 一律取自安装态，请求头 `X-Note-AI-Owner` 仅用于一致性校验，不符直接拒绝。
+权限白名单由 `supportedPermissions` 唯一维护，**每个权限必须在网关有对应端点**，不允许「能勾选但无端点」的空权限。
+
+插件管理侧另有审计只读接口：
+
+| 方法 | 路径 | 说明 | 处理符号 |
+|---|---|---|---|
+| GET | /api/plugins/{id}/audit | 该插件授权变更与能力调用记录、各权限调用次数 | handleAudit |
 
 ## 5. DeepSeek 账号与同步
 
