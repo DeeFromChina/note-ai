@@ -44,25 +44,27 @@
 | 编号 | 需求 | 验收标准 | 实现锚点 |
 |---|---|---|---|
 | FR-SESSION-01 | 每一轮问答都写入本机会话记录，按所有者隔离、按分片存储 | 提问后 `sessions/<owner>/<id>/` 下新增分片，重启程序后该会话仍可完整读取 | `FLOWS.md#一次提问` · `SessionStore.Append` |
-| FR-SESSION-02 | 会话不可用时自动新建会话并注入「主题摘要 + 最近若干轮对话 + 当前问题」继续回答 | 制造「历史会话不可提问」场景后提问，能继续得到回答，且回答引用上文结论 | `FLOWS.md#一次提问` · `SessionManager.Ask` |
+| FR-SESSION-02 | 会话不可用时自动新建会话，首个请求注入「最近 5 轮问答（5 user + 5 assistant）+ 当前问题」继续回答；总字符超 6000 时按轮降级 5→4→3→2→1，整轮保留不切断单轮 | 制造「历史会话不可提问」场景后提问，能继续得到回答且引用上文结论；超长历史降级后注入条数依次为 8/6/4/2 条，不存在半轮 | `FLOWS.md#3-deepseek-补全含续写` · `buildSeedPrompt`、`trimHistory` |
 | FR-SESSION-03 | 上下文窗口固定取最近 40 条消息，不随会话长度增长 | 长会话提问时传给模型的上下文条数恒为 40 | `MODULES.md#4-chat` · `contextMessageWindow` |
 | FR-SESSION-04 | 会话列表支持分页加载与按时间分组，会话详情支持 `limit` / `before_seq` 分页 | 会话超过一页时首屏只加载首页，滚动可续加载；详情分页不重复、不丢消息 | `API.md#3-会话` · `SessionStore.LoadRange` |
 | FR-SESSION-05 | 支持会话标题修改、置顶与删除；删除会话时连带删除其主题文档 | 改名后列表与详情一致；置顶会话排在最前；删除后会话与主题文档都不再出现 | `API.md#3-会话` · `handleSessionTitle`、`handleSessionPin`、`handleSessionDelete` |
 | FR-SESSION-06 | 会话按所有者隔离，已有 owner 与请求 owner 不一致时拒绝读写 | 用另一账号请求他人会话返回拒绝，且不产生任何写入 | `FLOWS.md#一次提问` · `ErrForeignOwner` |
 | FR-SESSION-07 | 单次回答被长度上限截断时自动续写拉取剩余部分，用户无感知 | 触发截断的长回答能完整落地，末尾无缺失 | `FLOWS.md#3-deepseek-补全含续写` · `resumeTruncatedAnswer` |
-| FR-SESSION-08 | 支持流式输出：`stream=true` 时按 `session` / `thinking` / `delta` / `answer` / `done` / `error` 六类事件增量推送；不传则与一次性 JSON 行为完全一致 | 传 `stream=true` 时前端实时追加文本，回答结束即可显示气泡，主题归纳完成后补齐文档 | `API.md#4-聊天` · `streamChat`、`RenderSSE` |
+| FR-SESSION-08 | 支持流式输出：`stream=true` 时按 `session` / `thinking` / `delta` / `answer` / `done` / `error` 六类事件增量推送；不传则与一次性 JSON 行为完全一致 | 传 `stream=true` 时前端实时追加文本，回答结束即可显示气泡，`done` 事件随即到达，不等待任何归纳 | `API.md#4-聊天` · `streamChat`、`RenderSSE` |
 
-### 3.2 TOPIC 主题归纳与大纲
+### 3.2 TOPIC 主题归纳与大纲（归纳已移交官方插件）
+
+> 宿主不再生成任何归纳内容，本节需求由官方插件 `note-ai.topic-summary` 侧车承接；宿主只保留主题文档存储、只读端点与特权写回端点。
 
 | 编号 | 需求 | 验收标准 | 实现锚点 |
 |---|---|---|---|
-| FR-TOPIC-01 | 每轮回答后增量更新主题文档，包含主题概述、讨论目录、核心观点、已讨论内容、未解问题、下一步建议 | 连续提问两轮后，主题文档涵盖两轮内容且不重复上一轮 | `FLOWS.md#一次提问` · `Updater.DigestIncremental` |
-| FR-TOPIC-02 | 以 `digested_seq` 为唯一检查点，只归纳该游标之后的对话，已归纳内容不重复发送 | 已归纳部分再次触发归纳时，模型输入不含已归纳消息 | `FLOWS.md#一次提问` · `TopicDocument.DigestedSeq` |
-| FR-TOPIC-03 | 归纳按字符预算分块并对齐问答轮次，超长单条消息用滑窗重叠切分，避免语义被硬切断 | 超长回答参与归纳时，切分点落在轮次边界；单条超长消息可被完整覆盖 | `MODULES.md#9-topic` · `splitDigestChunks` |
-| FR-TOPIC-04 | 归纳失败不得丢内容：已成功的块立即落盘，失败块不推进游标，下一轮自动重试；仅当一块都未成功时才用兜底文档 | 人为让归纳失败一次后，主题文档仍保留上一版内容，下一轮自动补齐 | `FLOWS.md#一次提问` · `buildFallbackDocument`、`TopicDegraded` |
-| FR-TOPIC-05 | 主题文档同时产出机器可读 `json` 与人类可读 `markdown` | 每轮后 `topics/<owner>/` 下 `json` 与 `md` 同步更新且内容一致 | `MODULES.md#9-topic` · `RenderTopicMarkdown` |
-| FR-TOPIC-06 | 大纲节点按合并算法去重合并，概念词典独立存放、不混入算法 | 相同概念在两轮中出现时合并为一个节点，不产生重复条目 | `MODULES.md#9-topic` · `mergeOutlineNodes` |
-| FR-TOPIC-07 | 提供建议引擎，基于当前大纲给出下一步讨论建议 | 主题文档的「下一步建议」随讨论推进而变化，不长期固定 | `MODULES.md#9-topic` · `SuggestionEngine` |
+| FR-TOPIC-01 | 归纳生成由官方插件完成，宿主不保留归纳逻辑：`go/internal/topic` 包不存在，提问链路无 `digestSession` 调用 | 全仓检索 `internal/topic` 0 命中；`go/internal/chat` 检索 `digestSession`、`topicUpdater` 0 命中；连续提问两轮后 `data/topics/` 不由宿主新增 | `FLOWS.md#一次提问` · `Service.AskStream` |
+| FR-TOPIC-02 | 宿主保留主题文档存储与只读能力，插件可读回既有文档 | `GET /plugin-bridge/v1/sessions/{id}/topic` 返回既有文档；跨 owner 返回 404 | `API.md#46-插件管理` · `Bridge.handleSession`、`TopicStore.Load` |
+| FR-TOPIC-03 | 官方插件可通过特权端点写回主题文档，非官方插件无写回通道 | 非 official 调用 `PUT /topic` 返回 403；official 写入后 `/topic` 读回一致 | `API.md#46-插件管理` · `Bridge.handleTopicWrite` |
+| FR-TOPIC-04 | 主题文档同时保留机器可读 `json` 与人类可读 `markdown`，由宿主统一渲染 | 写入后 `topics/<owner>/` 下 `json` 与 `md` 同步存在且内容一致 | `MODULES.md#9-topic` · `RenderTopicMarkdown`、`TopicStore.Save` |
+| FR-TOPIC-05 | 归纳失败或未安装插件不得影响提问：提问链路不等待、不调用插件 | 卸载归纳插件后提问正常返回且耗时不变 | `FLOWS.md#一次提问` · `SessionManager.ask` |
+| FR-TOPIC-06 | 归纳时机、分块策略、大纲合并、建议引擎全部由插件自行决定，宿主不持有这些算法 | 检索 `mergeOutlineNodes`、`SuggestionEngine`、`splitDigestChunks` 于 `go/` 0 命中 | `MODULES.md#9-topic` · `TopicDocument` |
+| FR-TOPIC-07 | 写回后宿主标记会话列表待刷新，前端轮询感知并更新标题与摘要，无需用户切页 | 写回后前端在下一轮轮询内刷新列表 | `API.md#4-聊天` · `handleComposerPending`、`ComposerHub.MarkSessionsDirty` |
 
 ### 3.3 ARTICLE 稿件工作台（已移交插件）
 
@@ -82,8 +84,8 @@
 
 | 编号 | 需求 | 验收标准 | 实现锚点 |
 |---|---|---|---|
-| FR-PLUGIN-01 | 提供三种安装入口（插件中心 / 地址 / 上传文件），并长期记录来源与信任标记 | 三种入口各装一次均成功；列表能区分 `verified` 与 `unverified` | `FLOWS.md#8-插件安装三种来源` · `Registry.Install` |
-| FR-PLUGIN-02 | 插件中心安装必须校验安装包 SHA-256，中心未提供摘要即拒绝安装，不降级 | 构造无摘要的中心条目，安装被拒绝且给出明确原因 | `FLOWS.md#8-插件安装三种来源` · `verifyArchiveDigest` |
+| FR-PLUGIN-01 | 提供三种安装入口（插件中心 / 地址 / 上传文件），并长期记录来源与信任标记；插件中心地址强制 HTTPS，仅回环地址放行明文，非法地址降级为「未配置中心」 | 三种入口各装一次均成功；列表能区分 `verified` 与 `unverified`；配置非回环 `http://` 中心地址时目录接口返回 503 | `FLOWS.md#8-插件安装三种来源` · `Registry.Install`、`API.SetPluginCenter` |
+| FR-PLUGIN-02 | 插件中心安装必须校验安装包 SHA-256 与目录条目 ed25519 签名，且包内清单的 `id` / `version` / `permissions` 必须与目录条目一致；摘要缺失、签名缺失或验签失败、公钥未内置、清单与条目不符，任一情况即拒绝安装，不降级 | 构造无摘要 / 无签名 / 被篡改摘要 / 公钥为空的中心条目，安装均被拒绝且给出明确原因；构造条目 id 与包内清单 id 不符，安装被拒绝 | `FLOWS.md#8-插件安装三种来源` · `verifyArchiveDigest`、`verifyCatalogSignature`、`verifyCatalogMatch` |
 | FR-PLUGIN-03 | 插件包与插件工作区分离：升级只替换包，用户设置、授权与数据不丢 | 安装→改设置→升级同 id 新包，设置与授权仍在 | `FLOWS.md#8-插件安装三种来源` · `PluginWorkspaceDir` |
 | FR-PLUGIN-04 | 安装解压时逐条校验路径，拒绝 `..` 与包外软链，防路径穿越 | 构造含 `../` 的恶意包，安装失败且宿主目录无任何写入 | `MODULES.md#96-plugin` · `Registry.Install` |
 | FR-PLUGIN-05 | 侧车进程启动后做健康检查，崩溃按指数退避重启，连续多次失败自动停用 | 杀掉侧车进程后自动重启；连续失败达阈值后插件标记为停用 | `FLOWS.md#9-插件侧车启动与沙箱` · `Supervisor.Start` |
@@ -92,8 +94,9 @@
 | FR-PLUGIN-08 | 插件代调用模型时密钥由宿主持有，插件侧不接触任何密钥 | 插件上下文与响应中均不出现密钥字段 | `FLOWS.md#10-插件调用宿主能力网关鉴权` · `handleLLMComplete` |
 | FR-PLUGIN-09 | 清单校验包含 schema、权限白名单、挂载点类型与版本下限，版本比较按语义化版本 | 低于版本下限的插件安装被拒绝；越权权限声明被拒绝 | `MODULES.md#96-plugin` · `Manifest`、`CompareVersions` |
 | FR-PLUGIN-10 | 三种挂载点各有明确的前端承载方式：`side-nav` 注入左侧导航并复用宿主文档，`panel` 由右侧伪浏览器承载于隔离 iframe，`command` 仅登记命令入口、暂不渲染界面；未声明 `mount` 的视图按 `side-nav` 处理 | 同一插件包分别声明三种挂载点后，`side-nav` 视图出现在左侧导航、`panel` 视图出现在右侧面板、`command` 视图不出现在任何界面 | `MODULES.md#96-plugin` · `MountSideNav`、`MountPanel`、`MountCommand` |
-| FR-PLUGIN-11 | 宿主能力白名单按端点授权：`supportedPermissions` 中每一项权限都必须在 `/plugin-bridge/v1` 有对应端点并被权限校验，不允许「可勾选但无端点」的空权限 | 声明未实现权限的清单安装失败；已授权插件调未授予权限的端点返回 403 且提示缺失权限名 | `API.md#46-插件管理` · `supportedPermissions`、`Bridge.requirePermission` |
+| FR-PLUGIN-11 | 宿主能力白名单按端点授权：`supportedPermissions` 中每一项权限都必须在 `/plugin-bridge/v1` 有对应端点并被权限校验，不允许「可勾选但无端点」的空权限；特权能力（当前仅 `topics.write`）按「插件 + 能力」粒度生效——只有编译期白名单为该插件明确列出的特权能力才可申请，且来源须为 `verified`；非官方插件或声明白名单外特权能力的包直接拒装 | 声明未实现权限的清单安装失败；已授权插件调未授予权限的端点返回 403 且提示缺失权限名；非官方插件声明 `topics.write` 安装被拒；官方插件声明白名单外特权能力安装被拒 | `API.md#46-插件管理` · `supportedPermissions`、`Bridge.requirePermission`、`TrustOfficial`、`verifyPrivilegedDeclarations`、`stripPrivilegedFor` |
 | FR-PLUGIN-12 | 插件中心按插件逐项展示可授权能力（中文名 + 风险等级 + 说明），安装时默认全部不授权，撤销即时生效，授权变更与能力调用均留审计记录且可查看 | 安装后确认弹窗中所有权限默认不勾选；撤销后运行中侧车下次请求即 403；详情弹窗能看到授予 / 撤销记录与各权限调用次数 | `MODULES.md#96-plugin` · `pluginPermissionsForm`、`AuditLog.Record`、`API.handleAudit` |
+| FR-PLUGIN-13 | 插件可把提示词写入用户输入框（`chat.composer`）：面板内走 RPC `composer.insert`，面板关闭时走 `POST /plugin-bridge/v1/composer/insert`，两条通道共用同一队列；插件无法读取输入框内容，是否发送由用户决定 | 授权插件插入文本后输入框出现内容与来源行；未授权返回 403；插件读不到输入框内容 | `API.md#46-插件管理` · `ComposerHub.Enqueue`、`Bridge.handleComposerInsert`、`handleComposerPending` |
 
 ### 3.5 ACCOUNT 账号、登录与历史同步
 
@@ -103,7 +106,7 @@
 | FR-ACCOUNT-02 | 浏览器登录抓取凭据做成后台任务，接口立即返回 202 + 任务号，前端轮询进度 | 发起登录后立即拿到任务号，轮询可看到进度与最终结果 | `FLOWS.md#4-浏览器登录抓凭据` · `jobManager` |
 | FR-ACCOUNT-03 | 账号凭据只存本机，权限仅本人可读 | 数据目录中凭据文件权限非全局可读；接口返回凭据为脱敏形态 | `MODULES.md#5-deepseek` · `CredentialStore` |
 | FR-ACCOUNT-04 | 授权失效单独识别为「可重新绑定」状态，前端直接引导重绑，不暴露原始协议报文 | 凭据失效后提问返回可重绑错误码，前端弹重绑确认框 | `FLOWS.md#一次提问` · `deepseek_auth_required` |
-| FR-ACCOUNT-05 | 历史同步导入支持归并去重、跳过已导入、`force` 覆盖重拉，并可选同时生成主题文档 | 同步后历史会话出现在列表；再次同步不产生重复；`force` 能重新拉取 | `FLOWS.md#5-历史同步导入` · `Importer.Sync` |
+| FR-ACCOUNT-05 | 历史同步导入支持归并去重、跳过已导入、`force` 覆盖重拉；导入只写消息与标题，不再生成主题文档 | 同步后历史会话出现在列表；再次同步不产生重复；`force` 能重新拉取；导入后 `data/topics/` 无新增 | `FLOWS.md#5-历史同步导入` · `Importer.Sync` |
 | FR-ACCOUNT-06 | 支持单用户模式，跳过注册限制 | 开启单用户模式后无需注册限制即可使用 | `CONFIG.md#环境变量` · `NOTE_AI_SINGLE_USER` |
 
 ### 3.6 LLM 模型与演示模式
