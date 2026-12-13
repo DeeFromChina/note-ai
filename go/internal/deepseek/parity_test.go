@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,18 +16,11 @@ type expectedFile struct {
 	History    map[string][]model.ChatMessage `json:"history"`
 	Transcript map[string][]expectedTurn      `json:"transcript"`
 	Question   map[string]string              `json:"question"`
-	Seed       map[string]string              `json:"seed"`
 }
 
 type expectedTurn struct {
 	Role string `json:"role"`
 	Body string `json:"body"`
-}
-
-type seedFixture struct {
-	Recap    string              `json:"recap"`
-	History  []model.ChatMessage `json:"history"`
-	Question string              `json:"question"`
 }
 
 func loadJSON(t *testing.T, path string, target any) {
@@ -115,16 +109,54 @@ func normalizeNowMarkers(messages []model.ChatMessage) {
 }
 
 func TestParitySeed(t *testing.T) {
-	var fixtures map[string]seedFixture
-	loadJSON(t, filepath.Join("testdata", "seed_fixtures.json"), &fixtures)
-	var expected expectedFile
-	loadJSON(t, filepath.Join("testdata", "python_expected.json"), &expected)
+	history := []model.ChatMessage{
+		{Role: "user", Content: "用户提问一"},
+		{Role: "assistant", Content: "助手回答一"},
+	}
+	got := buildSeedPrompt(history, "当前问题", DefaultMaxHistoryChars)
+	if !strings.Contains(got, "【最近对话】") {
+		t.Errorf("seed prompt should contain recent dialogue section: %q", got)
+	}
+	if !strings.Contains(got, "用户：用户提问一") || !strings.Contains(got, "助手：助手回答一") {
+		t.Errorf("seed prompt should contain both turns: %q", got)
+	}
+	if strings.Contains(got, "【主题文档摘要】") {
+		t.Errorf("seed prompt must not contain a topic summary section: %q", got)
+	}
+	if !strings.HasSuffix(got, "【当前问题】\n当前问题") {
+		t.Errorf("seed prompt should end with the current question: %q", got)
+	}
 
-	for name, fixture := range fixtures {
-		got := buildSeedPrompt(fixture.Recap, fixture.History, fixture.Question, DefaultMaxHistoryChars, DefaultMaxRecapChars)
-		want := expected.Seed[name]
-		if got != want {
-			t.Errorf("seed %q mismatch:\n got %q\nwant %q", name, got, want)
-		}
+	if got := buildSeedPrompt(nil, "问题", DefaultMaxHistoryChars); got != "问题" {
+		t.Errorf("empty history should return the bare question, got %q", got)
+	}
+}
+
+func TestTrimHistoryKeepsWholeRounds(t *testing.T) {
+	history := make([]model.ChatMessage, 0, 24)
+	for index := 0; index < 12; index++ {
+		history = append(history, model.ChatMessage{Role: "user", Content: "问"})
+		history = append(history, model.ChatMessage{Role: "assistant", Content: "答"})
+	}
+
+	kept := trimHistory(history, DefaultSeedRounds, DefaultMaxHistoryChars)
+	if len(kept) != DefaultSeedRounds*2 {
+		t.Fatalf("rounds kept: got %d messages want %d", len(kept), DefaultSeedRounds*2)
+	}
+	if kept[0].Role != "user" || kept[len(kept)-1].Role != "assistant" {
+		t.Errorf("history must be cut on round boundaries, got first=%q last=%q", kept[0].Role, kept[len(kept)-1].Role)
+	}
+	if kept[len(kept)-2].Content != "问" || kept[len(kept)-1].Content != "答" {
+		t.Error("history should keep the most recent rounds")
+	}
+
+	kept = trimHistory(history, DefaultSeedRounds, 4)
+	if len(kept) != 4 {
+		t.Fatalf("degraded rounds: got %d messages want 4", len(kept))
+	}
+
+	kept = trimHistory(history, DefaultSeedRounds, 1)
+	if len(kept) != 2 {
+		t.Fatalf("single round must survive even when over budget: got %d messages", len(kept))
 	}
 }

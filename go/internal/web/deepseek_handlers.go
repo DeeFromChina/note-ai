@@ -204,9 +204,8 @@ func (s *Server) handleDeepseekSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var payload struct {
-		Owner          string `json:"owner"`
-		GenerateTopics *bool  `json:"generate_topics"`
-		Force          bool   `json:"force"`
+		Owner string `json:"owner"`
+		Force bool   `json:"force"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil && err != io.EOF {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid json body"})
@@ -216,13 +215,9 @@ func (s *Server) handleDeepseekSync(w http.ResponseWriter, r *http.Request) {
 	if owner == "" {
 		owner = LocalOwner
 	}
-	generateTopics := true
-	if payload.GenerateTopics != nil {
-		generateTopics = *payload.GenerateTopics
-	}
 
-	jobID := s.jobs.startSync(generateTopics)
-	go s.runHistorySync(jobID, owner, generateTopics, payload.Force)
+	jobID := s.jobs.startSync()
+	go s.runHistorySync(jobID, owner, payload.Force)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":     true,
 		"job_id": jobID,
@@ -230,18 +225,17 @@ func (s *Server) handleDeepseekSync(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) runHistorySync(jobID, owner string, generateTopics, force bool) {
+func (s *Server) runHistorySync(jobID, owner string, force bool) {
 	client := s.deepseekClient()
 	if client == nil {
 		s.jobs.finishSync(jobID, &jobState{
-			Status:         "failed",
-			Error:          deepseek.ErrNoCredentials.Error(),
-			GenerateTopics: generateTopics,
+			Status: "failed",
+			Error:  deepseek.ErrNoCredentials.Error(),
 		})
 		return
 	}
-	importer := deepseek.NewImporter(client, s.linkStore, s.sessionStore, s.topicStore, nil)
-	result, err := importer.Sync(&owner, generateTopics, force)
+	importer := deepseek.NewImporter(client, s.linkStore, s.sessionStore, s.topicStore)
+	result, err := importer.Sync(&owner, force)
 	if err != nil {
 		_, code, _ := classifyError(err)
 		s.jobs.finishSync(jobID, &jobState{
@@ -252,9 +246,8 @@ func (s *Server) runHistorySync(jobID, owner string, generateTopics, force bool)
 		return
 	}
 	s.jobs.finishSync(jobID, &jobState{
-		Status:         "success",
-		Result:         result,
-		GenerateTopics: generateTopics,
+		Status: "success",
+		Result: result,
 	})
 }
 
@@ -269,10 +262,9 @@ func (s *Server) handleDeepseekSyncStatus(w http.ResponseWriter, jobID string) {
 
 func syncStatusPayload(job *jobState) map[string]any {
 	payload := map[string]any{
-		"status":          job.Status,
-		"error":           job.Error,
-		"result":          job.Result,
-		"generate_topics": job.GenerateTopics,
+		"status": job.Status,
+		"error":  job.Error,
+		"result": job.Result,
 	}
 	if job.Code != "" {
 		payload["code"] = job.Code

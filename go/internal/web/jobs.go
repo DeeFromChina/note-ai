@@ -8,15 +8,14 @@ import (
 )
 
 type jobState struct {
-	Status         string
-	Error          string
-	Code           string
-	Result         any
-	GenerateTopics bool
-	Port           int
-	HasBearer      bool
-	HasCookie      bool
-	FinishedAt     time.Time
+	Status     string
+	Error      string
+	Code       string
+	Result     any
+	Port       int
+	HasBearer  bool
+	HasCookie  bool
+	FinishedAt time.Time
 }
 
 type jobManager struct {
@@ -88,11 +87,11 @@ func (m *jobManager) pruneLogin() {
 	}
 }
 
-func (m *jobManager) startSync(generateTopics bool) string {
+func (m *jobManager) startSync() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	jobID := randomJobID()
-	m.sync[jobID] = &jobState{Status: "running", GenerateTopics: generateTopics}
+	m.sync[jobID] = &jobState{Status: "running"}
 	m.syncSeq = append(m.syncSeq, jobID)
 	m.pruneSync()
 	return jobID

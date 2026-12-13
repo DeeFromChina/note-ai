@@ -16,6 +16,8 @@
 | LLM_MAX_TOKENS | 空（按链路默认） | 单轮最大输出 tokens；留空时增量归纳 4096（`digestMaxTokens`）、同步导入全量归纳 1500（`summaryMaxTokens`）、改稿 1600（`rewriteMaxTokens`）。左侧对话走 DeepSeek 网页端，不受此值影响。输出被 `finish_reason=length` 截断时自动翻倍重试，最多 3 次、封顶 16384（见 `go/internal/llm/llm.go` 的 `maxTokensCeiling`） |
 | NOTE_AI_DATA_DIR | 见下方数据目录 | 数据目录，支持相对路径（相对项目根） |
 | NOTE_AI_SINGLE_USER | false | 单用户模式，跳过注册限制 |
+| NOTE_AI_PLUGIN_CENTER_URL | 空 | 插件中心地址。**强制 HTTPS**，`http://` 仅放行 `localhost`/`127.0.0.1`/`::1`；非法地址被降级为「未配置」，中心安装与目录接口不可用 |
+| NOTE_AI_PLUGIN_CENTER_PUBKEY | 空 | 插件中心目录条目的 ed25519 验签公钥，32 字节原始公钥的 base64。**为空即 fail closed**：中心安装一律拒绝（502），不降级 |
 | NOTE_AI_API_KEY | 空 | `/v1/responses` 的 Bearer 校验密钥；**留空则不校验，任何人可调** |
 | NOTE_AI_CHROME_PATH | 空 | 浏览器登录 DeepSeek 时使用的 Chrome 可执行文件路径 |
 

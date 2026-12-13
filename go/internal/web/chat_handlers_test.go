@@ -19,7 +19,7 @@ func newStubAnswerer() stubAnswerer {
 	return stubAnswerer{reply: "可以，我们可以继续从场景、风险和下一步建议这几个方向深入。"}
 }
 
-func (s stubAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+func (s stubAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
 	return deepseek.DeepSeekReply{Text: s.reply}, nil
 }
 
@@ -29,11 +29,11 @@ type stubStreamingAnswerer struct {
 	thinking []string
 }
 
-func (s stubStreamingAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+func (s stubStreamingAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
 	return deepseek.DeepSeekReply{Text: s.reply}, nil
 }
 
-func (s stubStreamingAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
+func (s stubStreamingAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
 	for _, chunk := range s.thinking {
 		emit(deepseek.StreamDelta{Kind: deepseek.KindThinking, Text: chunk})
 	}
@@ -86,23 +86,19 @@ func TestChatEndpointReturnsContract(t *testing.T) {
 		t.Fatalf("expected 200, got %d (%v)", status, payload["error"])
 	}
 
-	for _, key := range []string{
-		"session_id", "session_title", "answer", "topic_degraded",
-		"topic_error", "messages", "topic_document", "topic_markdown",
-	} {
+	for _, key := range []string{"session_id", "session_title", "answer", "messages"} {
 		if _, ok := payload[key]; !ok {
 			t.Errorf("response missing key %q", key)
+		}
+	}
+	for _, key := range []string{"topic_degraded", "topic_error", "topic_document", "topic_markdown"} {
+		if _, ok := payload[key]; ok {
+			t.Errorf("response must not contain topic key %q", key)
 		}
 	}
 
 	if payload["session_id"] != "session-http" {
 		t.Errorf("session_id: got %v", payload["session_id"])
-	}
-	if payload["topic_degraded"] != false {
-		t.Errorf("topic_degraded: got %v", payload["topic_degraded"])
-	}
-	if payload["topic_error"] != "" {
-		t.Errorf("topic_error: got %v", payload["topic_error"])
 	}
 	if answer, _ := payload["answer"].(string); answer == "" {
 		t.Error("answer should not be empty")
@@ -117,11 +113,6 @@ func TestChatEndpointReturnsContract(t *testing.T) {
 		if _, ok := record["created_at"]; !ok {
 			t.Errorf("message %d missing created_at", index)
 		}
-	}
-
-	markdown, _ := payload["topic_markdown"].(string)
-	if !strings.Contains(markdown, "# ") {
-		t.Error("topic_markdown should contain a markdown heading")
 	}
 }
 
@@ -183,12 +174,14 @@ func TestChatEndpointStreamsSSE(t *testing.T) {
 	if done == nil {
 		t.Fatal("missing done event")
 	}
-	for _, key := range []string{
-		"session_id", "session_title", "answer", "topic_degraded",
-		"topic_error", "messages", "topic_document", "topic_markdown",
-	} {
+	for _, key := range []string{"session_id", "session_title", "answer", "messages"} {
 		if _, ok := done[key]; !ok {
 			t.Errorf("done payload missing key %q", key)
+		}
+	}
+	for _, key := range []string{"topic_degraded", "topic_error", "topic_document", "topic_markdown"} {
+		if _, ok := done[key]; ok {
+			t.Errorf("done payload must not contain topic key %q", key)
 		}
 	}
 	if done["answer"] != "第一段第二段" {
@@ -240,11 +233,11 @@ type stubAuthErrorAnswerer struct {
 	err error
 }
 
-func (s stubAuthErrorAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
+func (s stubAuthErrorAnswerer) Ask(localSessionID, question string, history []model.ChatMessage, options deepseek.CompletionOptions) (deepseek.DeepSeekReply, error) {
 	return deepseek.DeepSeekReply{}, s.err
 }
 
-func (s stubAuthErrorAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
+func (s stubAuthErrorAnswerer) AskStream(localSessionID, question string, history []model.ChatMessage, options deepseek.CompletionOptions, emit func(deepseek.StreamDelta)) (deepseek.DeepSeekReply, error) {
 	return deepseek.DeepSeekReply{}, s.err
 }
 

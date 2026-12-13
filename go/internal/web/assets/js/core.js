@@ -84,6 +84,7 @@ function enterApp(user) {
   checkForUpdates();
   switchView("talk");
   refreshPlugins();
+  startComposerPolling();
 }
 
 async function checkForUpdates() {
@@ -174,6 +175,7 @@ function bindEvents() {
   });
   elements.headerLogoutButton.addEventListener("click", logout);
   elements.composerForm.addEventListener("submit", onSubmit);
+  elements.composerSources.addEventListener("click", composerHandleClick);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
   elements.toggleThinking.addEventListener("click", () => setChatToggle("thinking", !state.thinkingEnabled));
   elements.toggleSearch.addEventListener("click", () => setChatToggle("search", !state.searchEnabled));
@@ -294,6 +296,7 @@ async function onSubmit(event) {
   const pendingMessage = { role: "user", content: message };
   appendMessages([pendingMessage], { reset: false });
   elements.messageInput.value = "";
+  composerResetSources();
   setBusy(true, "正在生成回答...");
 
   const stream = startStreamingMessage();
@@ -337,7 +340,7 @@ async function onSubmit(event) {
         answer = String((data && data.answer) || answer);
         if (data && data.session_id) state.currentSessionId = data.session_id;
         stream.finish(answer);
-        setBusy(true, "正在整理主题文档...");
+        setBusy(true, "正在保存会话...");
         return;
       }
       if (name === "error") {
@@ -347,9 +350,9 @@ async function onSubmit(event) {
         settled = true;
         const payload = data || {};
         state.currentSessionId = payload.session_id || state.currentSessionId;
-        renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
+        renderSessionTitle(payload.session_title || payload.session_id);
         stream.finish(payload.answer || answer);
-        setBusy(false, payload.topic_degraded ? "回答完成（本轮归纳未完全成功，已保存已完成的部分）" : "文档已更新");
+        setBusy(false, "回答完成");
         refreshSessions().catch(() => {});
       }
     });

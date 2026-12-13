@@ -74,7 +74,7 @@ func TestVerifyWithoutCredentialsMatchesPython(t *testing.T) {
 
 func TestSyncWithoutCredentialsFailsAsJob(t *testing.T) {
 	server, cookie := newAuthedServer(t)
-	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/sync", `{"generate_topics":false}`)
+	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/sync", `{}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", status)
 	}
@@ -96,8 +96,8 @@ func TestSyncWithoutCredentialsFailsAsJob(t *testing.T) {
 	if job["error"] != deepseek.ErrNoCredentials.Error() {
 		t.Fatalf("unexpected job error: %v", job["error"])
 	}
-	if job["generate_topics"] != false {
-		t.Fatalf("unexpected generate_topics: %v", job["generate_topics"])
+	if _, ok := job["generate_topics"]; ok {
+		t.Fatalf("generate_topics must be removed: %v", job)
 	}
 	if _, ok := job["result"]; !ok {
 		t.Fatalf("expected result key to be present: %v", job)

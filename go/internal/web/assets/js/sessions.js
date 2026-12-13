@@ -17,7 +17,7 @@ async function loadSession(sessionId) {
   state.sessionHasMore = Boolean(payload.has_more);
   state.sessionNextBefore = payload.next_before || 0;
   state.sessionTotalMessages = payload.total_messages || 0;
-  renderSessionTitle(payload.session_title || payload.topic_document?.title || payload.session_id);
+  renderSessionTitle(payload.session_title || payload.session_id);
   appendMessages(payload.messages || [], { reset: true });
   renderLoadEarlier();
   renderSessions();

@@ -358,7 +358,7 @@ func TestTimestampRounding(t *testing.T) {
 	}
 }
 
-func TestFallbackTopicDocument(t *testing.T) {
+func TestConvertHistoryMessagesDropsLeadingAssistant(t *testing.T) {
 	messages := []model.ChatMessage{
 		{Role: "user", Content: "问题一"},
 		{Role: "assistant", Content: "答案一"},
@@ -366,17 +366,11 @@ func TestFallbackTopicDocument(t *testing.T) {
 		{Role: "assistant", Content: "答案二"},
 	}
 
-	doc := fallbackTopicDocument("测试标题", messages)
-	if doc.Title != "测试标题" {
-		t.Fatalf("unexpected title: %q", doc.Title)
+	kept := collapseTurns(messages)
+	if len(kept) != 4 {
+		t.Fatalf("expected 4 messages, got %d", len(kept))
 	}
-	if doc.Overview != "答案一" {
-		t.Fatalf("unexpected overview: %q", doc.Overview)
-	}
-	if doc.Turns != 2 {
-		t.Fatalf("expected 2 turns, got %d", doc.Turns)
-	}
-	if len(doc.DiscussedPoints) != 2 {
-		t.Fatalf("expected 2 discussed points, got %d", len(doc.DiscussedPoints))
+	if kept[0].Role != "user" || kept[len(kept)-1].Role != "assistant" {
+		t.Fatalf("unexpected boundary roles: %q / %q", kept[0].Role, kept[len(kept)-1].Role)
 	}
 }

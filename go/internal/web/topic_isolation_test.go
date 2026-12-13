@@ -60,6 +60,9 @@ func TestSessionDeleteRemovesTopic(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("chat: expected 200, got %d (%v)", status, payload["error"])
 	}
+	if _, _, err := server.topicStore.Save("carol", sessionID, model.TopicDocument{Title: "待删除主题", Turns: 1}); err != nil {
+		t.Fatalf("seed topic: %v", err)
+	}
 	if doc, err := server.topicStore.Load("carol", sessionID); err != nil || doc == nil {
 		t.Fatalf("topic should exist before delete: %v", err)
 	}

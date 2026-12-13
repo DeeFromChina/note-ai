@@ -185,7 +185,7 @@ function renderLLMConfig(payload) {
   setModelOptions([], payload.model || "");
   elements.llmConfigTip.textContent = payload.configured
     ? "当前配置来自本地文件，保存后立即生效。"
-    : "尚未配置 API Key，右侧归纳与改稿目前使用本地演示内容。";
+    : "尚未配置 API Key，模型能力目前使用本地演示内容。";
   elements.llmConfigStatus.textContent = payload.configured
     ? `已配置模型：${payload.model || "(默认)"}`
     : "未配置 API Key";

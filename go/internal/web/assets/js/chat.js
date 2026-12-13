@@ -565,6 +565,7 @@ function goWelcome() {
   createFreshSession();
   switchView("talk");
   elements.messageInput.value = "";
+  composerResetSources();
   elements.messageInput.focus();
 }
 

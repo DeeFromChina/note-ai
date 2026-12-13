@@ -18,6 +18,9 @@ type Settings struct {
 	// PluginCenterURL 是插件中心地址（如 https://plugins.example.com）。
 	// 为空时宿主只支持本地包与用户手填地址安装。
 	PluginCenterURL string
+	// PluginCenterPubKey 是校验中心目录签名用的 ed25519 公钥（base64 编码的 32 字节原始公钥）。
+	// 为空时中心安装一律拒绝（fail closed），避免「没配公钥就当中心可信」。
+	PluginCenterPubKey string
 }
 
 func LoadDotEnv(path string) {
@@ -74,14 +77,15 @@ func FromEnv(projectRoot string) Settings {
 	}
 
 	return Settings{
-		APIKey:          os.Getenv("LLM_API_KEY"),
-		BaseURL:         baseURL,
-		Model:           modelName,
-		TimeoutSeconds:  timeout,
-		MaxTokens:       maxTokens,
-		DataDir:         dataDirValue,
-		SingleUser:      envFlag("NOTE_AI_SINGLE_USER", false),
-		PluginCenterURL: strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_URL")),
+		APIKey:             os.Getenv("LLM_API_KEY"),
+		BaseURL:            baseURL,
+		Model:              modelName,
+		TimeoutSeconds:     timeout,
+		MaxTokens:          maxTokens,
+		DataDir:            dataDirValue,
+		SingleUser:         envFlag("NOTE_AI_SINGLE_USER", false),
+		PluginCenterURL:    strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_URL")),
+		PluginCenterPubKey: strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_PUBKEY")),
 	}
 }
 

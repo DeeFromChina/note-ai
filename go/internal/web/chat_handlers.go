@@ -181,21 +181,13 @@ func classifyError(err error) (int, string, string) {
 }
 
 func (s *Server) chatPayload(result chat.Result) map[string]any {
-	topicMarkdown := ""
-	if raw, err := os.ReadFile(result.TopicMarkdownPath); err == nil {
-		topicMarkdown = string(raw)
-	}
 	meta, _ := s.sessionStore.Meta(result.SessionID)
 	return map[string]any{
 		"session_id":     result.SessionID,
 		"session_title":  s.sessionStore.GetTitle(result.SessionID),
 		"answer":         result.Answer,
-		"topic_degraded": result.TopicDegraded,
-		"topic_error":    result.TopicError,
 		"messages":       s.sessionStore.LoadTail(result.SessionID, 2),
 		"total_messages": meta.MessageCount,
-		"topic_document": result.TopicDocument,
-		"topic_markdown": topicMarkdown,
 	}
 }
 

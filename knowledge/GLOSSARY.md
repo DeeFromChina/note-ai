@@ -1,6 +1,6 @@
 # 术语表（GLOSSARY）
 
-<!-- kb-sources: go/internal/chat/chat.go, go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/plugin/registry.go, go/internal/plugin/sandbox_darwin.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/digest.go, go/internal/topic/outline.go, go/internal/topic/updater.go -->
+<!-- kb-sources: go/internal/chat/chat.go, go/internal/dataformat/format.go, go/internal/deepseek/completion.go, go/internal/deepseek/link_store.go, go/internal/deepseek/pow.go, go/internal/deepseek/seed_prompt.go, go/internal/llm/llm.go, go/internal/plugin/registry.go, go/internal/plugin/sandbox_darwin.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go -->
 
 > 只收录本项目特有、容易混淆的术语。通用编程概念不在此列。
 

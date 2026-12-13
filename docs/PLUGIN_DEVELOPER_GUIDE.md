@@ -1,6 +1,6 @@
 # Note AI 插件开发者指南
 
-<!-- kb-sources: go/internal/plugin/manifest.go, tools/e2e_plugin_ui.py, tools/kb_sync.py -->
+<!-- kb-sources: go/internal/plugin/bridge.go, go/internal/plugin/composer.go, go/internal/plugin/manifest.go, go/internal/plugin/registry.go, go/internal/web/assets/js/plugins-panel.js, tools/e2e_plugin_ui.py, tools/kb_sync.py -->
 
 > 适用版本：插件协议 `note-ai.plugin/v1`（宿主 v0.4.0 起）
 > 定位：**插件开发的唯一事实来源**。清单字段、打包规则、安装入口、侧车契约、前端渲染、宿主能力、沙箱边界、调试与验收，全部以本文为准，不必再翻源码。
@@ -21,11 +21,12 @@
 | 出问题时怎么定位 | 9. 调试与排错 |
 | 交付前自查 | 10. 验收清单 |
 
-**三条硬边界先记住**（违反任一条都会导致插件装不上或跑不起来）：
+**四条硬边界先记住**（违反任一条都会导致插件装不上或跑不起来）：
 
 1. 只支持 `kind: "sidecar"`。宿主不会加载任何进程内插件。
-2. 权限只有四项：`sessions.read`、`llm.complete`、`llm.models`、`host.info`。声明其它任何权限，清单直接解析失败。
+2. 权限白名单共六项：`sessions.read`、`llm.complete`、`llm.models`、`host.info`、`chat.composer`，以及唯一的一项**特权**能力 `topics.write`。声明白名单之外的值，清单直接解析失败。`topics.write` 只有官方插件才真正拿得到授权（见 3.3）。
 3. 前端视图跑在 `sandbox="allow-scripts"` 的隔离 iframe 里，没有同源权限。插件自己不能直接请求宿主接口拿登录态资源，必须走宿主注入的桥。
+4. 插件**不能改用户要发送的内容**。唯一的写入通道是「往输入框插文本」，由用户决定是否保留、编辑、发送；宿主不在发送路径上调用任何插件。
 
 ---
 
@@ -186,7 +187,7 @@ window.NoteAI.host.register({
 | `license` | string | 空 | 许可证标识，如 `MIT`，仅展示 |
 | `kind` | string | `sidecar` | 只能等于 `sidecar` |
 | `min_host_version` | string | 空 | 空表示不限制；宿主版本低于此值时拒绝安装 |
-| `permissions` | string[] | `[]` | 只能取第 3.3 节的四项，其它值报 `unknown permission` |
+| `permissions` | string[] | `[]` | 只能取第 3.3 节的六项，其它值报 `unknown permission` |
 | `runtime` | object | 见 3.2 | 侧车运行参数，`entry` 必填 |
 | `contributes` | object | 见 3.4 | 视图、命令、设置项 |
 
@@ -206,21 +207,39 @@ window.NoteAI.host.register({
 
 `entry` 的 `${os}` / `${arch}` 展开规则：取 Go 的 `GOOS` / `GOARCH` 值，例如 `bin/plugin-${os}-${arch}` 在 Apple 芯片 Mac 上会展开为 `bin/plugin-darwin-arm64`。多平台发布时用这套占位最省事。
 
-### 3.3 `permissions`（白名单只有四项）
+### 3.3 `permissions`（白名单共六项，其中一项为特权）
 
 | 权限 | 授予后能做 | 风险等级 | 对应网关端点 |
 |---|---|---|---|
-| `sessions.read` | 读会话标题、消息、主题文档 | 中 | `/plugin-bridge/v1/sessions`、`/sessions/{id}/title|messages|topic` |
+| `sessions.read` | 读会话标题、消息、主题文档 | 中 | `/plugin-bridge/v1/sessions`、`/sessions/{id}/title|messages|topic`（GET） |
 | `llm.complete` | 把提示词交给宿主代调模型（消耗用户 API Key） | 高 | `/plugin-bridge/v1/llm/complete` |
 | `llm.models` | 读可用模型名称（不含地址与密钥） | 低 | `/plugin-bridge/v1/llm/models` |
 | `host.info` | 读宿主版本、界面语言 | 低 | `/plugin-bridge/v1/host/info` |
+| `chat.composer` | 往输入框插入提示词文本（只写不读） | 中 | `/plugin-bridge/v1/composer/insert` |
+| `topics.write` | **特权**：把主题文档写回宿主（覆盖 `GET /topic` 读到的那份） | 高 | `/plugin-bridge/v1/sessions/{id}/topic`（PUT） |
 
 规则：
 
-- 声明四项之外的值 → 清单解析失败，安装被拒。
+- 声明白名单之外的值 → 清单解析失败，安装被拒。
 - **安装时一律不授予权限**（opt-in）。用户必须在权限页逐项勾选，插件才能调对应端点。
 - 撤销权限即时生效：运行中的侧车下一次调用该端点立刻返回 403，并带上缺失的权限名。
 - 视图可以声明 `requires`，宿主只在权限齐全时才把入口暴露出来，避免用户点进一个必然 403 的页面。
+- **只有 `topics.write` 是特权能力**，且按「插件 + 能力」粒度授予，需要两个条件同时满足：① 插件 id 在宿主编译期写死的官方白名单里，并且该能力被白名单为这个插件明确列出（当前仅 `note-ai.topic-summary` 的 `topics.write`）；② 插件来源为 `verified`。两者同时满足才被判定为「官方插件」。
+- **声明了特权能力但不在自己白名单里的插件，安装阶段直接失败**（`403`，错误信息含 `declares a privileged permission outside its whitelist`），不再「先装上再静默丢弃」。这样问题在你自己的安装流程里就能暴露，不会等到用户勾选后才发现 `PUT /topic` 返回 403。
+- 具备官方身份但声明了白名单没有为它列出的特权能力，同样在安装阶段被拒。
+- `chat.composer` 不是特权能力：任何插件只要勾选就能插输入框。因为它是「只写不读 + 用户可移除」，风险由用户自己把关，不需要来源校验。
+- 这层设计的原因：写回宿主数据是唯一会**改变宿主事实**的能力，只允许可信来源使用；普通插件要影响宿主，只能走「插输入框、由用户决定」，因此不存在多插件钩子的排序或优先级问题。
+
+### 3.3.1 官方插件身份（`trust`）
+
+| 判定项 | 取值 | 说明 |
+|---|---|---|
+| 白名单 id | 宿主编译期常量 | 当前只有 `note-ai.topic-summary`；插件发布后改 id 即失去官方身份 |
+| 来源 | `verified` | 由插件中心/安装入口写入的安装态字段，普通本地包为 `unverified` |
+
+两条同时满足 → `trust = official`，`IsOfficial(state)` 为真；任一不满足 → 保持原可信度（`verified` 或 `unverified`）。官方身份只影响 `topics.write` 的授予，**不会**让插件跳过 `sessions.read` 等普通权限的勾选流程，也不会扩大沙箱边界。清单里没有「我是官方插件」这样的字段，插件无法自我声明。
+
+降级规则：同 id 重装但来源不再是 `verified` 时，已授予的 `topics.write` 会被回收，下一次调用即 403。
 
 ### 3.4 `contributes`
 
@@ -282,16 +301,18 @@ zip -r my-plugin-1.0.0.zip plugin.json bin web
 
 ### 4.2 三种安装入口
 
-| 入口 | 请求形态 | 信任标记 | 摘要校验 |
-|---|---|---|---|
-| 插件中心 | `POST /api/plugins?center=1&id=<插件 id>` | `verified` | 必须，中心未给 `download_sha256` 即拒绝安装 |
-| 自定义地址 | `POST /api/plugins?url=<可下载地址>` | `unverified` | 无 |
-| 本地文件上传 | `POST /api/plugins` + `multipart/form-data`，字段名 `package` | `unverified` | 无 |
-| 本地路径（开发用） | `POST /api/plugins?path=<绝对路径>` | `unverified` | 无 |
+| 入口 | 请求形态 | 信任标记 | 摘要校验 | 签名校验 |
+|---|---|---|---|---|
+| 插件中心 | `POST /api/plugins?center=1&id=<插件 id>` | `verified` | 必须，中心未给 `download_sha256` 即拒绝安装 | 必须，目录条目须带 ed25519 签名（见 4.4） |
+| 自定义地址 | `POST /api/plugins?url=<可下载地址>` | `unverified` | 无 | 无 |
+| 本地文件上传 | `POST /api/plugins` + `multipart/form-data`，字段名 `package` | `unverified` | 无 | 无 |
+| 本地路径（开发用） | `POST /api/plugins?path=<绝对路径>` | `unverified` | 无 | 无 |
 
 规则细节：
 
 - **插件中心必须提供 SHA-256**。中心目录条目缺 `download_sha256` 时，宿主返回 502 并给出明确原因，**不会降级成不校验**。这是防止「中心审核过的包」被中途替换。
+- **插件中心地址必须使用 HTTPS**。宿主启动时校验 `NOTE_AI_PLUGIN_CENTER_URL`：`http://` 只允许 `localhost` / `127.0.0.1` / `::1`，其它明文地址会被判为非法，宿主直接把中心降级为「未配置」，目录接口返回 503。这样目录内容与下载地址都不会以明文暴露给中间人。
+- **包内清单必须与目录条目一致**：安装时宿主比对 `plugin.json` 的 `id`、`version`、`permissions` 与用户所点的目录条目，任一不符直接拒绝（`409`）。因此中心上架的条目与实际包必须严格对应，不能拿 A 的条目发 B 的包，也不能展示低权限、实装高权限。
 - `verified` 与 `unverified` 会长期记录在安装态，前端列表如实展示，用户可以据此判断包的可信度。
 - 同一个插件 id 只属于安装它的用户。换用户安装会返回 403（owner 不匹配），避免第二个用户读到第一个用户的工作区数据。
 - 已安装同 id 再装一次视为**升级**：只替换插件包，用户设置、已授予权限、安装时间、owner 全部保留。
@@ -304,6 +325,43 @@ zip -r my-plugin-1.0.0.zip plugin.json bin web
 4. 若同 id 已存在，迁移旧版包内 `data/` 到工作区，再替换插件包目录。
 5. 写入安装态：`enabled = true`，`granted_permissions = []`，设置取清单默认值。
 6. 后续由用户在插件中心点「启动」或首次请求代理时自动拉起侧车。
+
+### 4.4 中心目录条目签名（插件方必读）
+
+中心安装的唯一信任来源是「签名」而不是「地址」。宿主内置一把 ed25519 公钥，只接受能被这把公钥验过的目录条目。
+
+**签名载荷**（UTF-8 文本，字段间用单个 `\n` 分隔，末尾不加换行，顺序不可变）：
+
+```
+note-ai-plugin-catalog-v1
+<id>
+<version>
+<download_sha256>
+<min_host_version>
+```
+
+- `download_sha256` 必须小写十六进制；宿主在验签前会先 `trim` 并转小写，中心侧也应按同一规范生成，避免大小写差异导致验签失败。
+- 四个字段在签名时取**去首尾空白后**的值。
+- 签名算法：`ed25519`，私钥由中心保管，公钥以 base64（32 字节原始公钥）形式内置到宿主。
+
+**目录条目新增字段**：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `signature` | string | 上述载荷的 ed25519 签名，base64 编码。缺该字段 → 宿主拒绝安装（`502`） |
+
+**拒绝规则（全部 fail closed，不降级）**：
+
+| 情况 | 结果 |
+|---|---|
+| 条目没有 `signature` | 拒绝安装，`502` |
+| 签名与条目内容不符（如 `download_sha256` 被改） | 拒绝安装，`502` |
+| 宿主编译期未内置公钥（或 `NOTE_AI_PLUGIN_CENTER_PUBKEY` 为空） | 拒绝安装，`502` |
+| 公钥不是合法的 32 字节 ed25519 公钥 | 拒绝安装，`502` |
+
+> 结论对插件方：**没有签名能力的中心，其中心安装入口不可用**。此时只能走「自定义地址」或「本地上传」（均为 `unverified`）。这是有意的取舍——宁可中心安装暂不可用，也不接受无法验证来源的条目。
+
+**验证顺序**（宿主侧）：拉目录 → 命中条目 → 检查 `download_sha256` 非空 → **验签** → 下载包 → 校验摘要 → 校验清单与条目一致 → 写入安装态。验签排在下载之前，签名不过就不会浪费带宽。
 
 ---
 
@@ -428,6 +486,7 @@ Unix Socket 路径由宿主生成，位于插件包目录内；路径过长时�
 | `api.fetch(path, init)` | `(string, object) => Promise` | 走宿主代理请求侧车，见下 |
 | `currentSessionId()` | `() => string` | 当前会话 id；无持久化会话时返回空串 |
 | `toast(text)` | `(string) => void` | 在宿主弹一条轻提示 |
+| `composer.insert(text, options)` | `(string, object) => Promise` | 把文本插入宿主输入框；**只写不读**，见下 |
 | `openSession(id)` | `(string) => void` | 让宿主切换到指定会话 |
 | `openView(id)` | `(string) => void` | 打开本插件的另一个视图（只能打开自己的） |
 | `register(plugin)` | `(object) => void` | 注册视图并触发渲染，见下 |
@@ -443,6 +502,32 @@ const res = await host.api.fetch("/hello", { method: "POST", body: "..." });
 - 请求由宿主以自身登录态发出，因此能过宿主的登录校验；插件侧永远接触不到登录 Cookie。
 - 返回对象是精简版 `Response`：有 `ok`、`status`、`headers.get()`、`text()`、`json()`，**没有** `blob()`、`arrayBuffer()`、流式读取。
 - 支持 `method`、`body`、`headers` 三个字段；其它字段会被忽略。
+
+#### `host.composer.insert` 的语义
+
+这是插件影响用户输入的**唯一**通道，只写不读：宿主不会把输入框里已有的内容回传给插件。
+
+```js
+await host.composer.insert("请基于上次讨论继续", {
+  mode: "append",                              // append | prepend | replace_if_empty
+  marker: "<!--plugin:com.example.hello-->",   // 可选，由插件自己生成
+});
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `text` | 无 | **必填**，去空白后为空会被拒绝 |
+| `mode` | `append` | `append` 追加到末尾、`prepend` 插到开头、`replace_if_empty` 仅当输入框为空时写入 |
+| `marker` | 空 | 网关层原样转发不解析；但前端写入输入框时会用它包裹成「开标记 + 文本 + 关标记」，规则是 `<!--plugin:x-->` → `<!--/plugin:x-->`。插件读回历史时须用同样规则剔除自己注入过的段落 |
+
+行为要点：
+
+- 插入后输入框上方会出现「插件 X 已插入提示词」的来源行和「移除」按钮，用户点一下就能剥离该插件注入的段落。
+- **两种通道的时序不同**：在 `panel` 视图里调用是同步立即写入输入框；侧车走 `POST /plugin-bridge/v1/composer/insert` 是入队，前端最多每 3 秒轮询一次（`GET /api/composer/pending`）才真正写入。因此网关返回的 202 `{ queued: true }` 只代表入队，不代表已经落进输入框。
+- 同一插件连续插入多次会各占一条来源记录，移除时按来源整体剥离。
+- 宿主**不会**在发送请求时调用任何插件，也不会拼接插件文本到发送内容。用户看到的、改过的、最终发出去的是输入框里的内容。
+- 这条能力不需要官方身份：任何插件勾选 `chat.composer` 后都能用。
+- `mode` 为 `replace_if_empty` 且输入框已有非空内容时，插入会被静默跳过（不报错、不留来源行）。
 
 #### 注册与渲染
 
@@ -492,6 +577,8 @@ window.NoteAI.host.register({
 | `settings` | 设置项当前值 |
 | `locale` | 界面语言 |
 
+`side-nav` 的 `ctx` **没有** `composer.insert`。要往输入框插文本，只能让侧车走网关 `POST /plugin-bridge/v1/composer/insert`，或改用 `panel` 视图。
+
 `render` 同样可以返回清理函数。视图切换、插件被停用或被卸载时宿主会调用它并清空容器。
 
 > 注意：`side-nav` 运行在宿主页面内，**没有沙箱隔离**，能访问宿主 DOM 与全局变量。这是它与 `panel` 的本质区别，也意味着 `side-nav` 插件必须自己约束自己不越界。除非确有与宿主主区联动的需求，否则优先选 `panel`。
@@ -529,6 +616,8 @@ window.NoteAI.host.register({
 | `/plugin-bridge/v1/sessions/{id}/title` | GET | `sessions.read` | `{ title }` |
 | `/plugin-bridge/v1/sessions/{id}/messages` | GET | `sessions.read` | `{ messages }`；`limit` 查询参数，默认 40，上限 200 |
 | `/plugin-bridge/v1/sessions/{id}/topic` | GET | `sessions.read` | `{ topic_document }` |
+| `/plugin-bridge/v1/sessions/{id}/topic` | PUT | `topics.write` + 官方插件 | 写回主题文档；返回 `{ topic_document }`（含宿主盖章后的 `updated_at`） |
+| `/plugin-bridge/v1/composer/insert` | POST | `chat.composer` | 入队一条输入框注入；返回 202 `{ queued: true }` |
 | `/plugin-bridge/v1/llm/complete` | POST | `llm.complete` | `{ content }` |
 | `/plugin-bridge/v1/llm/models` | GET | `llm.models` | `{ models }`（只有名称） |
 | `/plugin-bridge/v1/host/info` | GET | `host.info` | 宿主版本、语言、插件 id |
@@ -538,6 +627,8 @@ window.NoteAI.host.register({
 - `/context` **不需要任何权限**，用于插件启动时自检：确认自己被授予了哪些能力、数据目录在哪。建议侧车启动后第一件事就是调它。
 - 会话相关端点都强制校验 `sessions.read`，且只返回**当前 owner 的**会话；请求别人的会话 id 会返回 404 而不是 403，避免泄露「该会话存在」这一信息。
 - `/llm/complete` 的请求体：`{ messages: [{ role, content }], temperature, max_tokens }`。`role` 缺省按 `user`；`temperature <= 0` 时用 0.4；`max_tokens <= 0` 时回落到插件设置里的 `rewrite_max_tokens`（若存在）。
+- `PUT /sessions/{id}/topic` 的请求体就是一份完整的 `TopicDocument`。`updated_at` 由宿主盖章覆盖，插件传什么都会被忽略，避免文档时间线被写乱。非官方插件调用返回 403 `official plugin required`；官方插件缺 `topics.write` 也返回 403。写入成功后宿主会标记该 owner 的会话列表待刷新，前端下次轮询时重绘标题。
+- `POST /composer/insert` 的请求体：`{ text, mode, marker }`。`text` 去空白后不能为空（否则 400），`mode` 只接受 `append` / `prepend` / `replace_if_empty`（空值按 `append`，其它值 400）。成功返回 202 `{ queued: true }`，**仅代表入队**，前端轮询后才真正写进输入框。宿主不提供读取输入框内容的端点。
 - **模型密钥永远不出宿主**。插件拿到的只有生成结果与模型名称，任何端点都不会返回密钥或接口地址。
 - 未授予权限时返回 403，并带上缺失的权限名，便于插件给出可读提示。
 
@@ -597,6 +688,9 @@ macOS 策略的实际效果（默认放行 + 精确屏蔽）：
 | 冒充别的插件调网关 | token 与插件 id 绑定，不匹配即 401 |
 | 伪造 owner 读别人的数据 | owner 以安装态为准，不一致即 403 |
 | 越权访问插件目录外的文件 | 解压期路径校验 + 运行期沙箱双重拦截 |
+| 读输入框里用户已经输入的内容 | `composer.insert` 只写不读，没有读回接口 |
+| 在发送请求时改写用户要发出的内容 | 宿主发送路径不调用任何插件，插件只能插输入框、由用户决定 |
+| 非官方插件写回主题文档 | `topics.write` 只授予官方插件，非官方勾选后被丢弃，PUT 返回 403 |
 
 ---
 
@@ -617,7 +711,7 @@ macOS 策略的实际效果（默认放行 + 精确屏蔽）：
 |---|---|---|
 | 安装报 `plugin.json missing` | 包里多套了一层目录，清单不在包根 | 解压检查 `plugin.json` 是否在顶层 |
 | 安装报 `binary ... missing` | `runtime.entry` 与实际文件名不一致，或 `${os}` / `${arch}` 展开后对不上 | 按宿主平台手算展开结果再核对包内文件名 |
-| 安装报 `unknown permission` | `permissions` 里写了四项之外的值 | 对照第 3.3 节 |
+| 安装报 `unknown permission` | `permissions` 里写了六项之外的值 | 对照第 3.3 节 |
 | 安装报 `id ... does not match` | id 含大写、下划线开头、首尾是符号、长度不足 2 或超 64 | 对照 id 正则 |
 | 安装报 `host version too low` | `min_host_version` 高于当前宿主 | 看宿主版本，或下调清单 |
 | 启动失败，日志说健康检查超时 | 侧车 10 秒内没起来，或健康路径没返回 200 | 检查 `health_path` 与监听地址是否读的是环境变量 |
@@ -657,8 +751,10 @@ python3 tools/e2e_plugin_ui.py <宿主地址> <插件包路径>
 | FR-PLUGIN-08 | 插件侧代码与日志里不出现任何模型密钥 |
 | FR-PLUGIN-09 | 清单 schema、权限、挂载点、版本下限全部合法 |
 | FR-PLUGIN-10 | 视图 `mount` 与实际承载方式一致：`panel` 出右侧面板、`side-nav` 出左侧导航、`command` 不出界面 |
-| FR-PLUGIN-11 | 只声明四项白名单权限，且每项都在网关有对应端点 |
+| FR-PLUGIN-11 | 只声明六项白名单权限，且每项都在网关有对应端点；若声明 `topics.write`，确认自己是官方插件（否则会被静默丢弃） |
 | FR-PLUGIN-12 | 安装后默认无权限；撤销权限后侧车下次调用即 403；详情页能看到授予记录与调用记录 |
+| FR-PLUGIN-13 | 若用 `chat.composer`：只往输入框插文本，不试图读回内容；`marker` 与自己剔除历史段落的规则一致 |
+| FR-PLUGIN-14 | 不依赖「发送时钩子」：宿主不在发送路径调用插件，插件不能在用户发请求前改写内容 |
 
 自查命令（在插件目录执行）：
 

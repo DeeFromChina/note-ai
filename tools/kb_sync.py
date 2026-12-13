@@ -41,6 +41,7 @@ SCAN_FILES = [
     "go/internal/web/assets/js/core.js",
     "go/internal/web/assets/js/sessions.js",
     "go/internal/web/assets/js/chat.js",
+    "go/internal/web/assets/js/composer.js",
     "go/internal/web/assets/js/deepseek.js",
     "go/internal/web/assets/js/articles.js",
     "go/internal/web/assets/js/plugins.js",

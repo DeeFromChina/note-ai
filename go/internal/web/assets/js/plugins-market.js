@@ -21,6 +21,16 @@ const pluginPermissionMeta = {
     risk: "low",
     hint: "仅宿主版本与界面语言。",
   },
+  "topics.write": {
+    label: "写回主题文档（仅官方插件）",
+    risk: "high",
+    hint: "把归纳结果写回宿主主题文档，会覆盖该会话已有的归纳内容。仅官方插件可申请。",
+  },
+  "chat.composer": {
+    label: "往输入框插入提示词",
+    risk: "medium",
+    hint: "插件可以把提示词写进输入框，但读不到你已输入的内容；发送与否由你决定。",
+  },
 };
 
 const pluginRiskLabel = {
@@ -28,6 +38,10 @@ const pluginRiskLabel = {
   medium: "中风险",
   high: "高风险",
 };
+
+// 特权能力清单与宿主 supportedPermissions 中的特权项保持一致：
+// 只有官方插件能真正拿到，前端在这里置灰非官方插件的对应勾选框。
+const privilegedPluginPermissions = new Set(["topics.write"]);
 
 function pluginPermissionMetaOf(permission) {
   return pluginPermissionMeta[permission] || { label: permission, risk: "medium", hint: "" };
@@ -149,18 +163,26 @@ function pluginPermissionsForm(plugin, options = {}) {
   if (!permissions.length) return '<p class="modal-hint">该插件不申请任何宿主能力。</p>';
   const granted = new Set(plugin.granted_permissions || []);
   const checkedByDefault = Boolean(options.checkedByDefault);
+  // 后端只给官方插件返回它被白名单允许的特权清单，前端据此按插件粒度置灰：
+  // 不再用「是否官方」这一个布尔值决定全部特权能力的可勾选状态。
+  const allowedPrivileged = new Set(plugin.privileged_permissions || []);
   const items = permissions.map((permission) => {
     const meta = pluginPermissionMetaOf(permission);
-    const checked = checkedByDefault || granted.has(permission);
+    // 特权能力只对该插件白名单内列出的项开放，其余在授权页直接置灰，避免「能勾选但不生效」。
+    const privileged = privilegedPluginPermissions.has(permission);
+    const locked = privileged && !allowedPrivileged.has(permission);
+    const checked = !locked && (checkedByDefault || granted.has(permission));
     const hint = meta.hint ? `<span class="plugin-permission-hint">${escapeHtml(meta.hint)}</span>` : "";
+    const lockedHint = locked ? '<span class="plugin-permission-hint">该能力仅对该插件白名单开放，当前不可授予。</span>' : "";
     return `
       <label class="plugin-field plugin-field-check">
-        <input type="checkbox" data-permission="${escapeHtml(permission)}" ${checked ? "checked" : ""} />
+        <input type="checkbox" data-permission="${escapeHtml(permission)}" ${checked ? "checked" : ""} ${locked ? "disabled" : ""} />
         <span>
           ${escapeHtml(meta.label)}
           <em class="plugin-risk plugin-risk-${escapeHtml(meta.risk)}">${escapeHtml(pluginRiskLabel[meta.risk] || meta.risk)}</em>
           <em>${escapeHtml(permission)}</em>
           ${hint}
+          ${lockedHint}
         </span>
       </label>
     `;

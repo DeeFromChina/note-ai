@@ -213,6 +213,17 @@ function panelBridgeScript(plugin, view) {
       }
     },
     currentSessionId: function () { return sessionId; },
+    composer: {
+      // 只写不读：插件能往输入框插提示词，但拿不到用户已经输入的内容。
+      insert: function (text, options) {
+        var opts = options || {};
+        return call("composer.insert", {
+          text: String(text || ""),
+          mode: opts.mode || "append",
+          marker: opts.marker || ""
+        });
+      }
+    },
     toast: function (text) { notify("toast", { text: String(text) }); },
     openSession: function (id) { notify("open-session", { sessionId: String(id || "") }); },
     openView: function (id) { notify("open-view", { viewId: String(id || "") }); },
@@ -435,6 +446,23 @@ function handlePanelRpc(pluginId, method, params) {
       });
       return { ok: response.ok, status: response.status, body, headers };
     });
+  }
+  if (method === "composer.insert") {
+    // 面板内的插件同样只能往输入框插文本，不能读回内容。
+    // 队列由宿主统一维护，与面板关闭时走的 bridge 端点共用。
+    const text = String((params && params.text) || "");
+    if (!text.trim()) return Promise.reject(new Error("text is required"));
+    const mode = String((params && params.mode) || "append");
+    if (!["append", "prepend", "replace_if_empty"].includes(mode)) {
+      return Promise.reject(new Error("invalid mode"));
+    }
+    composerApplyInsert({
+      plugin_id: pluginId,
+      text,
+      mode,
+      marker: String((params && params.marker) || ""),
+    });
+    return Promise.resolve({ queued: true });
   }
   return Promise.reject(new Error("unknown method"));
 }

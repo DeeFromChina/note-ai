@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net"
@@ -1055,21 +1058,18 @@ func TestAPIInstallFromCenterRejectsChecksumMismatch(t *testing.T) {
 	}))
 	defer packageServer.Close()
 
-	centerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog" {
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"plugins": []map[string]any{{
-				"id":              "note-ai.center-demo",
-				"name":            "中心插件",
-				"version":         "1.0.0",
-				"download_url":    packageServer.URL,
-				"download_sha256": "deadbeef",
-			}},
-		})
-	}))
+	entry := catalogEntry{
+		ID:             "note-ai.center-demo",
+		Name:           "中心插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: "deadbeef",
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+
+	centerServer := newCatalogServer(t, entry)
 	defer centerServer.Close()
 
 	dir := t.TempDir()
@@ -1080,6 +1080,7 @@ func TestAPIInstallFromCenterRejectsChecksumMismatch(t *testing.T) {
 	supervisor := NewSupervisor(registry, "1.0.0")
 	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
 	api.SetPluginCenter(centerServer.URL)
+	api.SetPluginCenterPubKey(publicKey)
 
 	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.center-demo", nil)
 	recorder := newRecorder()
@@ -1112,17 +1113,18 @@ func TestAPIInstallFromCenterMarksVerified(t *testing.T) {
 	}))
 	defer packageServer.Close()
 
-	centerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"plugins": []map[string]any{{
-				"id":              "note-ai.center-ok",
-				"name":            "中心插件",
-				"version":         "1.0.0",
-				"download_url":    packageServer.URL,
-				"download_sha256": digest,
-			}},
-		})
-	}))
+	entry := catalogEntry{
+		ID:             "note-ai.center-ok",
+		Name:           "中心插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: digest,
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+
+	centerServer := newCatalogServer(t, entry)
 	defer centerServer.Close()
 
 	dir := t.TempDir()
@@ -1133,6 +1135,7 @@ func TestAPIInstallFromCenterMarksVerified(t *testing.T) {
 	supervisor := NewSupervisor(registry, "1.0.0")
 	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
 	api.SetPluginCenter(centerServer.URL)
+	api.SetPluginCenterPubKey(publicKey)
 
 	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.center-ok", nil)
 	recorder := newRecorder()
@@ -1230,4 +1233,467 @@ func writeTestArchive(t *testing.T, files map[string]string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func installPluginWithTrust(t *testing.T, id, permissions, trust string) (*Registry, Installed) {
+	t.Helper()
+	manifest := `{
+		"id": "` + id + `",
+		"name": "测试插件",
+		"version": "1.0.0",
+		"permissions": [` + permissions + `],
+		"runtime": {"entry": "bin/dummy"}
+	}`
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": manifest,
+		"bin/dummy":   "#!/bin/sh\n",
+	})
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := registry.Install(archive, InstallOptions{Owner: "local", Trust: trust})
+	if err != nil {
+		t.Fatalf("install %s: %v", id, err)
+	}
+	return registry, installed
+}
+
+func TestOfficialRequiresWhitelistAndVerified(t *testing.T) {
+	cases := []struct {
+		name        string
+		id          string
+		permissions string
+		trust       string
+		wantTrust   string
+	}{
+		{"白名单且 verified", "note-ai.topic-summary", `"topics.write"`, TrustVerified, TrustOfficial},
+		{"白名单但 unverified", "note-ai.topic-summary", `"topics.write"`, TrustUnverified, TrustUnverified},
+		{"白名单但来源为空", "note-ai.topic-summary", `"topics.write"`, "", ""},
+		{"非白名单但 verified", "note-ai.other", `"sessions.read"`, TrustVerified, TrustVerified},
+		{"非白名单且 unverified", "note-ai.other", `"sessions.read"`, TrustUnverified, TrustUnverified},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			_, installed := installPluginWithTrust(t, item.id, item.permissions, item.trust)
+			if installed.State.Trust != item.wantTrust {
+				t.Fatalf("trust = %q, want %q", installed.State.Trust, item.wantTrust)
+			}
+			wantOfficial := item.wantTrust == TrustOfficial
+			if IsOfficial(installed.State) != wantOfficial {
+				t.Fatalf("IsOfficial = %v, want %v", IsOfficial(installed.State), wantOfficial)
+			}
+		})
+	}
+}
+
+func TestPrivilegedPermissionOnlyForOfficial(t *testing.T) {
+	// 非官方插件不能声明特权能力，因此先以普通权限装上，再验证勾选特权时被丢弃。
+	registry, installed := installPluginWithTrust(t, "note-ai.other", `"sessions.read"`, TrustVerified)
+	updated, err := registry.SetPermissions(installed.Manifest.ID, []string{"sessions.read", "topics.write"})
+	if err != nil {
+		t.Fatalf("set permissions: %v", err)
+	}
+	if len(updated.State.GrantedPermissions) != 1 || updated.State.GrantedPermissions[0] != "sessions.read" {
+		t.Fatalf("non-official plugin must not keep privileged permission, got %v", updated.State.GrantedPermissions)
+	}
+
+	officialRegistry, official := installPluginWithTrust(t, "note-ai.topic-summary", `"topics.write"`, TrustVerified)
+	updated, err = officialRegistry.SetPermissions(official.Manifest.ID, []string{"topics.write"})
+	if err != nil {
+		t.Fatalf("set permissions: %v", err)
+	}
+	if len(updated.State.GrantedPermissions) != 1 || updated.State.GrantedPermissions[0] != "topics.write" {
+		t.Fatalf("official plugin should keep topics.write, got %v", updated.State.GrantedPermissions)
+	}
+}
+
+func TestReinstallDowngradeRevokesPrivileged(t *testing.T) {
+	dir := t.TempDir()
+	registry, err := NewRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id": "note-ai.topic-summary",
+		"name": "归纳插件",
+		"version": "1.0.0",
+		"permissions": ["topics.write"],
+		"runtime": {"entry": "bin/dummy"}
+	}`
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": manifest,
+		"bin/dummy":   "#!/bin/sh\n",
+	})
+	if _, err := registry.Install(archive, InstallOptions{Owner: "local", Trust: TrustVerified}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if _, err := registry.SetPermissions("note-ai.topic-summary", []string{"topics.write"}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	// 以未验证来源重装：身份降级，已授予的特权必须立即回收。
+	installed, err := registry.Install(archive, InstallOptions{Owner: "local", Trust: TrustUnverified})
+	if err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	if IsOfficial(installed.State) {
+		t.Fatal("unverified reinstall must lose official identity")
+	}
+	if len(installed.State.GrantedPermissions) != 0 {
+		t.Fatalf("privileged permission must be revoked on downgrade, got %v", installed.State.GrantedPermissions)
+	}
+}
+
+// newTestSigningKey 生成一对 ed25519 密钥，公钥按宿主要求的 base64 形式返回。
+func newTestSigningKey(t *testing.T) (string, ed25519.PrivateKey) {
+	t.Helper()
+	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(publicKey), privateKey
+}
+
+// signCatalogEntry 按宿主约定的规范化载荷对目录条目签名。
+func signCatalogEntry(t *testing.T, privateKey ed25519.PrivateKey, entry catalogEntry) string {
+	t.Helper()
+	signature := ed25519.Sign(privateKey, []byte(catalogSignaturePayload(entry)))
+	return base64.StdEncoding.EncodeToString(signature)
+}
+
+// newCatalogServer 启动一个只返回单条目录条目的假插件中心。
+func newCatalogServer(t *testing.T, entry catalogEntry) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/catalog" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"plugins": []catalogEntry{entry},
+		})
+	}))
+}
+
+// newCenterAPI 构造一个已配置中心地址与公钥的 API 实例。
+func newCenterAPI(t *testing.T, centerURL, publicKey string) (*Registry, *API) {
+	t.Helper()
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(registry, "1.0.0")
+	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
+	if err := api.SetPluginCenter(centerURL); err != nil {
+		t.Fatalf("set center: %v", err)
+	}
+	api.SetPluginCenterPubKey(publicKey)
+	return registry, api
+}
+
+func TestCenterInstallRejectsManifestIDMismatch(t *testing.T) {
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": `{
+			"id": "note-ai.beta",
+			"name": "冒名插件",
+			"version": "1.0.0",
+			"runtime": {"entry": "bin/dummy"}
+		}`,
+		"bin/dummy": "#!/bin/sh\n",
+	})
+	digest, err := ArchiveSHA256(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer packageServer.Close()
+
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Name:           "正常插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: digest,
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+	centerServer := newCatalogServer(t, entry)
+	defer centerServer.Close()
+
+	registry, api := newCenterAPI(t, centerServer.URL, publicKey)
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.alpha", nil)
+	recorder := newRecorder()
+	api.handlePlugins(recorder, request)
+
+	if recorder.status == http.StatusOK {
+		t.Fatalf("id mismatch must be rejected, body = %s", recorder.body)
+	}
+	for _, id := range []string{"note-ai.alpha", "note-ai.beta"} {
+		if _, err := registry.Get(id); err == nil {
+			t.Errorf("%s must not be installed when ids mismatch", id)
+		}
+	}
+}
+
+func TestCenterInstallRejectsManifestVersionMismatch(t *testing.T) {
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": `{
+			"id": "note-ai.alpha",
+			"name": "插件",
+			"version": "2.0.0",
+			"runtime": {"entry": "bin/dummy"}
+		}`,
+		"bin/dummy": "#!/bin/sh\n",
+	})
+	digest, err := ArchiveSHA256(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer packageServer.Close()
+
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Name:           "插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: digest,
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+	centerServer := newCatalogServer(t, entry)
+	defer centerServer.Close()
+
+	registry, api := newCenterAPI(t, centerServer.URL, publicKey)
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.alpha", nil)
+	recorder := newRecorder()
+	api.handlePlugins(recorder, request)
+
+	if recorder.status == http.StatusOK {
+		t.Fatalf("version mismatch must be rejected, body = %s", recorder.body)
+	}
+	if _, err := registry.Get("note-ai.alpha"); err == nil {
+		t.Error("plugin must not be installed when versions mismatch")
+	}
+}
+
+func TestCenterInstallRejectsTamperedCatalogSignature(t *testing.T) {
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": `{
+			"id": "note-ai.alpha",
+			"name": "插件",
+			"version": "1.0.0",
+			"runtime": {"entry": "bin/dummy"}
+		}`,
+		"bin/dummy": "#!/bin/sh\n",
+	})
+	realDigest, err := ArchiveSHA256(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer packageServer.Close()
+
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Name:           "插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: realDigest,
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+	// 签名生成后篡改摘要：中心被攻破也无法重签，必须被验签拦下。
+	entry.DownloadSHA256 = "tampered-digest"
+	centerServer := newCatalogServer(t, entry)
+	defer centerServer.Close()
+
+	registry, api := newCenterAPI(t, centerServer.URL, publicKey)
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.alpha", nil)
+	recorder := newRecorder()
+	api.handlePlugins(recorder, request)
+
+	if recorder.status == http.StatusOK {
+		t.Fatalf("tampered signature must be rejected, body = %s", recorder.body)
+	}
+	if _, err := registry.Get("note-ai.alpha"); err == nil {
+		t.Error("plugin must not be installed when signature does not match")
+	}
+}
+
+func TestCenterInstallRejectsMissingSignature(t *testing.T) {
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": `{
+			"id": "note-ai.alpha",
+			"name": "插件",
+			"version": "1.0.0",
+			"runtime": {"entry": "bin/dummy"}
+		}`,
+		"bin/dummy": "#!/bin/sh\n",
+	})
+	digest, err := ArchiveSHA256(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer packageServer.Close()
+
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Name:           "插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: digest,
+		MinHostVersion: "0.1.0",
+	}
+	publicKey, _ := newTestSigningKey(t)
+	centerServer := newCatalogServer(t, entry)
+	defer centerServer.Close()
+
+	registry, api := newCenterAPI(t, centerServer.URL, publicKey)
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.alpha", nil)
+	recorder := newRecorder()
+	api.handlePlugins(recorder, request)
+
+	if recorder.status == http.StatusOK {
+		t.Fatalf("missing signature must be rejected, body = %s", recorder.body)
+	}
+	if _, err := registry.Get("note-ai.alpha"); err == nil {
+		t.Error("plugin must not be installed without signature")
+	}
+}
+
+func TestCenterInstallRejectsMissingPublicKey(t *testing.T) {
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": `{
+			"id": "note-ai.alpha",
+			"name": "插件",
+			"version": "1.0.0",
+			"runtime": {"entry": "bin/dummy"}
+		}`,
+		"bin/dummy": "#!/bin/sh\n",
+	})
+	digest, err := ArchiveSHA256(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archive)
+	}))
+	defer packageServer.Close()
+
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Name:           "插件",
+		Version:        "1.0.0",
+		DownloadURL:    packageServer.URL,
+		DownloadSHA256: digest,
+		MinHostVersion: "0.1.0",
+	}
+	_, privateKey := newTestSigningKey(t)
+	entry.Signature = signCatalogEntry(t, privateKey, entry)
+	centerServer := newCatalogServer(t, entry)
+	defer centerServer.Close()
+
+	// fail closed：没配公钥就不能证明条目出自中心，一律拒绝而不是跳过验签。
+	registry, api := newCenterAPI(t, centerServer.URL, "")
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugins?center=1&id=note-ai.alpha", nil)
+	recorder := newRecorder()
+	api.handlePlugins(recorder, request)
+
+	if recorder.status == http.StatusOK {
+		t.Fatalf("missing public key must be rejected, body = %s", recorder.body)
+	}
+	if _, err := registry.Get("note-ai.alpha"); err == nil {
+		t.Error("plugin must not be installed without a public key")
+	}
+}
+
+func TestSetPluginCenterRequiresHTTPS(t *testing.T) {
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(registry, "1.0.0")
+	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
+
+	if err := api.SetPluginCenter("http://plugins.example.com"); err == nil {
+		t.Fatal("plain http center must be rejected")
+	}
+	if api.centerURL != "" {
+		t.Fatalf("center url must be cleared after rejection, got %q", api.centerURL)
+	}
+	request, _ := http.NewRequest(http.MethodGet, "/api/plugin-center/catalog", nil)
+	recorder := newRecorder()
+	api.handleCatalog(recorder, request)
+	if recorder.status != http.StatusServiceUnavailable {
+		t.Errorf("catalog status = %d, want 503 after insecure center rejected", recorder.status)
+	}
+
+	if err := api.SetPluginCenter("https://plugins.example.com"); err != nil {
+		t.Errorf("https center should be accepted, got %v", err)
+	}
+	if err := api.SetPluginCenter("http://127.0.0.1:8080"); err != nil {
+		t.Errorf("loopback http center should be accepted, got %v", err)
+	}
+	if err := api.SetPluginCenter("http://localhost:8080"); err != nil {
+		t.Errorf("localhost http center should be accepted, got %v", err)
+	}
+}
+
+func TestOfficialPluginCannotDeclareUnlistedPrivilegedPermission(t *testing.T) {
+	// 特权能力按「插件 + 能力」粒度授予，而不是「是官方插件就全给」：
+	// 即使具备官方身份，只要该能力没写进白名单为它列出的那几项，也必须被剔除。
+	kept := stripPrivilegedFor("note-ai.topic-summary", true, []string{"sessions.read", "topics.write"})
+	if len(kept) != 2 || kept[1] != "topics.write" {
+		t.Fatalf("whitelisted privileged permission must be kept, got %v", kept)
+	}
+
+	kept = stripPrivilegedFor("note-ai.unknown-official", true, []string{"sessions.read", "topics.write"})
+	if len(kept) != 1 || kept[0] != "sessions.read" {
+		t.Fatalf("privileged permission not listed for this plugin must be dropped, got %v", kept)
+	}
+
+	if err := verifyPrivilegedDeclarations(Manifest{ID: "note-ai.unknown-official", Permissions: []string{"topics.write"}}); !errors.Is(err, ErrPrivilegedPermission) {
+		t.Fatalf("declaring a permission outside the plugin's whitelist must be rejected, got %v", err)
+	}
+	if err := verifyPrivilegedDeclarations(Manifest{ID: "note-ai.topic-summary", Permissions: []string{"topics.write"}}); err != nil {
+		t.Fatalf("declaring a whitelisted permission must be accepted, got %v", err)
+	}
+}
+
+func TestNonOfficialPluginCannotDeclarePrivilegedPermission(t *testing.T) {
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id": "note-ai.other",
+		"name": "第三方插件",
+		"version": "1.0.0",
+		"permissions": ["topics.write"],
+		"runtime": {"entry": "bin/dummy"}
+	}`
+	archive := writeTestArchive(t, map[string]string{
+		"plugin.json": manifest,
+		"bin/dummy":   "#!/bin/sh\n",
+	})
+	if _, err := registry.Install(archive, InstallOptions{Owner: "local", Trust: TrustVerified}); !errors.Is(err, ErrPrivilegedPermission) {
+		t.Fatalf("non-official plugin declaring privileged permission must be rejected, got %v", err)
+	}
+	if _, err := registry.Get("note-ai.other"); err == nil {
+		t.Error("plugin must not be installed when it declares a privileged permission")
+	}
 }

@@ -24,8 +24,11 @@ type API struct {
 	owner    func(r *http.Request) string
 	// centerURL 是插件中心地址，用于目录拉取与「中心安装」的来源可信判定。
 	centerURL string
-	client    *http.Client
-	audit     *AuditLog
+	// centerPubKey 是校验中心目录签名的 ed25519 公钥（base64）。
+	// 为空时中心安装一律拒绝：没有公钥就无法证明条目出自中心。
+	centerPubKey string
+	client       *http.Client
+	audit        *AuditLog
 }
 
 func NewAPI(registry *Registry, sup *Supervisor, owner func(*http.Request) string) *API {
@@ -43,8 +46,54 @@ func (a *API) SetAudit(audit *AuditLog) {
 }
 
 // SetPluginCenter 设置插件中心地址。为空时只支持本地包与自定义地址安装。
-func (a *API) SetPluginCenter(baseURL string) {
-	a.centerURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+// 非 HTTPS 且非回环地址一律拒绝，并把中心降级为「未配置」：
+// 宁可中心不可用，也不带着明文地址去拉目录（目录与下载地址都会被中间人替换）。
+func (a *API) SetPluginCenter(baseURL string) error {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" {
+		a.centerURL = ""
+		return nil
+	}
+	if err := validateCenterURL(trimmed); err != nil {
+		a.centerURL = ""
+		return err
+	}
+	a.centerURL = trimmed
+	return nil
+}
+
+// SetPluginCenterPubKey 设置校验目录签名用的 ed25519 公钥（base64）。
+// 为空等同于不启用签名校验，此时中心安装一律拒绝（fail closed）。
+func (a *API) SetPluginCenterPubKey(publicKey string) {
+	a.centerPubKey = strings.TrimSpace(publicKey)
+}
+
+// validateCenterURL 校验插件中心地址：必须是 http/https，且 http 只允许回环地址。
+func validateCenterURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("%w: %s", ErrCenterURLInvalid, raw)
+	}
+	switch parsed.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if !isLoopbackHost(parsed.Hostname()) {
+			return fmt.Errorf("%w: %s", ErrCenterURLInsecure, raw)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported scheme %q", ErrCenterURLInvalid, parsed.Scheme)
+	}
+}
+
+// isLoopbackHost 判断主机名是否为回环地址，本地开发允许用 http 直连。
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1", "[::1]":
+		return true
+	}
+	return false
 }
 
 func (a *API) Register(mux *http.ServeMux) {
@@ -73,8 +122,14 @@ type pluginView struct {
 	InstalledAt string         `json:"installed_at"`
 	// Source 是安装来源（插件中心下载地址、用户输入的 URL、上传文件名或本地路径）。
 	Source string `json:"source,omitempty"`
-	// Trust 为 verified 表示来源已由插件中心摘要校验；unverified 表示来源未知。
+	// Trust 为 verified 表示来源已由插件中心摘要校验；unverified 表示来源未知；
+	// official 表示白名单内的官方插件且来源已验证，可持有特权能力。
 	Trust string `json:"trust,omitempty"`
+	// Official 是 Trust 的布尔视图，供前端在授权页据此展示特权能力的可勾选状态。
+	Official bool `json:"official"`
+	// PrivilegedPermissions 是该插件被白名单允许申请的特权能力。
+	// 非官方插件恒为空：前端据此按插件粒度置灰，而不是「只要是官方就全放开」。
+	PrivilegedPermissions []string `json:"privileged_permissions"`
 }
 
 // nonNil 把 nil 切片归一化为空切片，保证前端拿到的是 [] 而不是 null。
@@ -87,25 +142,32 @@ func nonNil[T any](items []T) []T {
 
 func buildPluginView(item Installed, running bool) pluginView {
 	manifest := item.Manifest
+	// 只有官方插件才拿得到特权清单，且只返回白名单为它列出的那几项。
+	var privileged []string
+	if IsOfficial(item.State) {
+		privileged = officialPermissions(manifest.ID)
+	}
 	return pluginView{
-		ID:          manifest.ID,
-		Name:        manifest.Name,
-		Version:     manifest.Version,
-		Summary:     manifest.Summary,
-		Author:      manifest.Author,
-		License:     manifest.License,
-		Permissions: nonNil(manifest.Permissions),
-		Granted:     nonNil(item.State.GrantedPermissions),
-		Views:       nonNil(manifest.Contributes.Views),
-		Commands:    nonNil(manifest.Contributes.Commands),
-		Settings:    nonNil(manifest.Contributes.Settings),
-		Values:      item.Settings(),
-		Enabled:     item.State.Enabled,
-		Running:     running,
-		LastError:   item.State.LastError,
-		InstalledAt: item.State.InstalledAt,
-		Source:      item.State.Source,
-		Trust:       item.State.Trust,
+		ID:                    manifest.ID,
+		Name:                  manifest.Name,
+		Version:               manifest.Version,
+		Summary:               manifest.Summary,
+		Author:                manifest.Author,
+		License:               manifest.License,
+		Permissions:           nonNil(manifest.Permissions),
+		Granted:               nonNil(item.State.GrantedPermissions),
+		Views:                 nonNil(manifest.Contributes.Views),
+		Commands:              nonNil(manifest.Contributes.Commands),
+		Settings:              nonNil(manifest.Contributes.Settings),
+		Values:                item.Settings(),
+		Enabled:               item.State.Enabled,
+		Running:               running,
+		LastError:             item.State.LastError,
+		InstalledAt:           item.State.InstalledAt,
+		Source:                item.State.Source,
+		Trust:                 item.State.Trust,
+		Official:              IsOfficial(item.State),
+		PrivilegedPermissions: nonNil(privileged),
 	}
 }
 
@@ -176,6 +238,18 @@ func (a *API) writeInstallError(w http.ResponseWriter, err error) {
 		status = http.StatusForbidden
 	case errors.Is(err, ErrChecksumMismatch):
 		status = http.StatusConflict
+	// 包与目录条目不匹配：中心给的条目和真正装上的插件不是同一个，按冲突处理。
+	case errors.Is(err, ErrManifestIDMismatch), errors.Is(err, ErrManifestMismatch):
+		status = http.StatusConflict
+	// 越权声明特权能力属于清单非法，直接拒绝安装。
+	case errors.Is(err, ErrPrivilegedPermission):
+		status = http.StatusForbidden
+	// 签名与公钥问题：来源无法验证，返回 502 表明「中心侧不可信/未就绪」。
+	case errors.Is(err, ErrCatalogSignatureMissing),
+		errors.Is(err, ErrCatalogSignatureInvalid),
+		errors.Is(err, ErrCatalogPublicKeyMissing),
+		errors.Is(err, ErrCatalogPublicKeyInvalid):
+		status = http.StatusBadGateway
 	}
 	writeBridgeError(w, status, err.Error())
 }
@@ -323,6 +397,9 @@ type catalogEntry struct {
 	DownloadSHA256 string   `json:"download_sha256"`
 	MinHostVersion string   `json:"min_host_version"`
 	PublishedAt    string   `json:"published_at,omitempty"`
+	// Signature 是中心用 ed25519 私钥对 id / version / download_sha256 / min_host_version
+	// 四项的签名（base64）。缺签名或验签失败一律拒绝安装。
+	Signature string `json:"signature,omitempty"`
 }
 
 func (a *API) handleCatalog(w http.ResponseWriter, r *http.Request) {
@@ -411,6 +488,12 @@ func (a *API) handleInstallFromCenter(w http.ResponseWriter, r *http.Request) {
 		writeBridgeError(w, http.StatusBadGateway, "plugin center did not provide a checksum")
 		return
 	}
+	// 验签在下载之前完成：签名不过就不必浪费带宽，也避免「先下载再发现不可信」。
+	// 公钥为空、缺签名、签名不符三种情况全部拒绝，不降级为「只校验摘要」。
+	if err := verifyCatalogSignature(entry, a.centerPubKey); err != nil {
+		a.writeInstallError(w, err)
+		return
+	}
 
 	archivePath, cleanup, err := a.downloadArchive(entry.DownloadURL)
 	if err != nil {
@@ -424,6 +507,11 @@ func (a *API) handleInstallFromCenter(w http.ResponseWriter, r *http.Request) {
 		Source:         entry.DownloadURL,
 		Trust:          TrustVerified,
 		ExpectedSHA256: entry.DownloadSHA256,
+		// 包内清单必须与用户点的目录条目一致，否则中心可借条目 id 安装任意包，
+		// 或展示低权限条目、实装高权限插件。
+		ExpectedID:          entry.ID,
+		ExpectedVersion:     entry.Version,
+		ExpectedPermissions: nonNil(entry.Permissions),
 	})
 	if err != nil {
 		a.writeInstallError(w, err)
@@ -625,6 +713,10 @@ func (a *API) handlePermissions(w http.ResponseWriter, r *http.Request, id strin
 	}
 	granted := make([]string, 0, len(payload.Permissions))
 	for _, permission := range payload.Permissions {
+		// 特权能力只对官方插件开放：非官方插件即使在清单里声明并勾选，也不授予。
+		if privilegedPermissions[permission] && !IsOfficial(item.State) {
+			continue
+		}
 		for _, declared := range item.Manifest.Permissions {
 			if permission == declared {
 				granted = append(granted, permission)

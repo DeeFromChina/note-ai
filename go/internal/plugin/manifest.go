@@ -34,6 +34,9 @@ var supportedPermissions = map[string]bool{
 	"llm.complete":  true,
 	"llm.models":    true,
 	"host.info":     true,
+	// 以下两项为特权能力：清单可以声明，但只有官方插件才真正拿得到授权。
+	"topics.write":  true,
+	"chat.composer": true,
 }
 
 var (

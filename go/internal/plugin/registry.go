@@ -40,6 +40,14 @@ var (
 	ErrOwnerMismatch = errors.New("plugin is owned by another user")
 	// ErrChecksumMismatch 表示安装包摘要与预期不符，包可能在传输中被篡改。
 	ErrChecksumMismatch = errors.New("plugin archive checksum mismatch")
+	// ErrManifestIDMismatch 表示包内清单的 id 与插件中心目录条目的 id 不一致：
+	// 用户点的条目与实际装上的插件不是同一个，必须拒绝，否则中心可借条目 id 安装任意包。
+	ErrManifestIDMismatch = errors.New("plugin manifest id does not match catalog entry")
+	// ErrManifestMismatch 表示包内清单的版本或权限与目录条目不一致，
+	// 会让用户看到「中心展示的权限」与实际申请权限不符，因此同样拒绝安装。
+	ErrManifestMismatch = errors.New("plugin manifest does not match catalog entry")
+	// ErrPrivilegedPermission 表示白名单内的官方插件申请了白名单没有为它列出的特权能力。
+	ErrPrivilegedPermission = errors.New("plugin declares a privileged permission outside its whitelist")
 )
 
 // Trust 描述安装包的来源可信度，决定前端是否要给出「未知来源」告警。
@@ -48,7 +56,119 @@ const (
 	TrustVerified = "verified"
 	// TrustUnverified 表示包来自用户手填地址或本地文件，只保证结构合法，未验证来源。
 	TrustUnverified = "unverified"
+	// TrustOfficial 表示该插件同时满足「内置官方白名单」与「来源 verified」两个条件，
+	// 是宿主唯一认可的官方身份，可申请普通插件拿不到的特权能力。
+	TrustOfficial = "official"
 )
+
+// officialPlugins 是编译期写死的官方插件白名单，键为插件 ID，值为该插件可申请的特权能力。
+// 白名单只存在于宿主二进制内，插件包无法声明或修改自己是不是官方插件；
+// 清单里伪造 official 字段不会生效，因为解析时根本没有对应字段。
+var officialPlugins = map[string][]string{
+	// 归纳插件：唯一被允许把归纳结果写回宿主主题文档的插件。
+	"note-ai.topic-summary": {"topics.write"},
+}
+
+// privilegedPermissions 是只能由官方插件持有的特权能力。
+// 普通插件即便在清单里声明并在授权页勾选，也不会被真正授予。
+var privilegedPermissions = map[string]bool{
+	"topics.write": true,
+}
+
+// IsOfficial 判断某个安装态是否具备官方身份。
+// 判定只认安装时写入的 Trust，不看清单声明，避免插件自我提权。
+func IsOfficial(state State) bool {
+	return state.Trust == TrustOfficial
+}
+
+// officialPermissions 返回白名单插件被允许申请的特权能力集合；非官方插件返回 nil。
+func officialPermissions(id string) []string {
+	return officialPlugins[id]
+}
+
+// verifyCatalogMatch 校验包内清单与用户所点的目录条目是否同一个插件。
+// 只校验调用方显式给出的期望值：自定义地址与本地安装没有目录条目，全部为空即跳过。
+func verifyCatalogMatch(manifest Manifest, opts InstallOptions) error {
+	if opts.ExpectedID != "" && manifest.ID != opts.ExpectedID {
+		return fmt.Errorf("%w: catalog id %q, archive id %q", ErrManifestIDMismatch, opts.ExpectedID, manifest.ID)
+	}
+	if opts.ExpectedVersion != "" && manifest.Version != opts.ExpectedVersion {
+		return fmt.Errorf("%w: catalog version %q, archive version %q", ErrManifestMismatch, opts.ExpectedVersion, manifest.Version)
+	}
+	if opts.ExpectedPermissions != nil && !samePermissionSet(opts.ExpectedPermissions, manifest.Permissions) {
+		return fmt.Errorf("%w: catalog permissions %v, archive permissions %v", ErrManifestMismatch, opts.ExpectedPermissions, manifest.Permissions)
+	}
+	return nil
+}
+
+// verifyPrivilegedDeclarations 校验特权能力声明是否在白名单允许范围内。
+// 白名单插件只能申请白名单为它列出的特权；非白名单插件声明任何特权都在这里被拒绝。
+func verifyPrivilegedDeclarations(manifest Manifest) error {
+	for _, permission := range manifest.Permissions {
+		if !privilegedPermissions[permission] {
+			continue
+		}
+		if !containsPermission(officialPlugins[manifest.ID], permission) {
+			return fmt.Errorf("%w: %s declares %q", ErrPrivilegedPermission, manifest.ID, permission)
+		}
+	}
+	return nil
+}
+
+// stripPrivilegedFor 只保留「该插件确实有权持有」的特权能力。
+// 非官方插件清空全部特权；官方插件也只保留白名单为它列出的那几项。
+func stripPrivilegedFor(id string, isOfficial bool, permissions []string) []string {
+	kept := make([]string, 0, len(permissions))
+	for _, permission := range permissions {
+		if privilegedPermissions[permission] {
+			if !isOfficial || !containsPermission(officialPlugins[id], permission) {
+				continue
+			}
+		}
+		kept = append(kept, permission)
+	}
+	return kept
+}
+
+func containsPermission(permissions []string, target string) bool {
+	for _, permission := range permissions {
+		if permission == target {
+			return true
+		}
+	}
+	return false
+}
+
+// samePermissionSet 比较两组权限是否等价：顺序与重复不影响判定。
+func samePermissionSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]int, len(a))
+	for _, permission := range a {
+		set[permission]++
+	}
+	for _, permission := range b {
+		set[permission]--
+		if set[permission] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveTrust 把「安装来源的可信度」与「插件是否在白名单内」合并成最终身份：
+// 只有来源 verified 且 ID 命中白名单，才升级为 official；
+// 其余一律保持调用方给出的原始可信度（verified / unverified）。
+func resolveTrust(pluginID, sourceTrust string) string {
+	if sourceTrust != TrustVerified {
+		return sourceTrust
+	}
+	if _, ok := officialPlugins[pluginID]; !ok {
+		return TrustVerified
+	}
+	return TrustOfficial
+}
 
 // InstallOptions 描述一次安装的来源信息。
 // Owner 记录到安装态，保证插件不会被另一个用户接管；
@@ -59,6 +179,14 @@ type InstallOptions struct {
 	Trust  string
 	// ExpectedSHA256 非空时校验安装包摘要，不匹配直接拒绝安装。
 	ExpectedSHA256 string
+	// ExpectedID 非空时校验包内清单的 id：用户点的目录条目与真正装上的插件
+	// 必须是同一个，否则中心可以借条目 id 安装任意包。
+	ExpectedID string
+	// ExpectedVersion 非空时校验包内清单的版本与目录条目一致。
+	ExpectedVersion string
+	// ExpectedPermissions 非 nil 时校验包内清单申请的权限与目录条目一致，
+	// 避免中心展示的权限与实际申请权限不符。
+	ExpectedPermissions []string
 }
 
 // State 是宿主侧保存的插件安装态，存放在插件工作区（workspaces/<id>/state.json），
@@ -254,6 +382,17 @@ func (r *Registry) Install(archivePath string, opts InstallOptions) (Installed, 
 		return Installed{}, err
 	}
 
+	// 包内清单必须与用户点的目录条目是同一个插件：id、版本、权限三者一致，
+	// 否则中心可以拿一个条目把任意包塞进来，或展示低权限、实装高权限。
+	if err := verifyCatalogMatch(manifest, opts); err != nil {
+		return Installed{}, err
+	}
+	// 特权能力只对白名单里为该插件明确列出的项开放，越权声明在安装前就拒绝，
+	// 而不是等到授权环节再静默丢弃——那样用户会以为自己申请成功了。
+	if err := verifyPrivilegedDeclarations(manifest); err != nil {
+		return Installed{}, err
+	}
+
 	entry := manifest.BinaryEntry(runtime.GOOS, runtime.GOARCH)
 	if _, err := os.Stat(filepath.Join(stageDir, filepath.FromSlash(entry))); err != nil {
 		return Installed{}, fmt.Errorf("%w: binary %s missing", ErrInvalidArchive, entry)
@@ -274,7 +413,7 @@ func (r *Registry) Install(archivePath string, opts InstallOptions) (Installed, 
 		ID:          manifest.ID,
 		Owner:       opts.Owner,
 		Source:      opts.Source,
-		Trust:       opts.Trust,
+		Trust:       resolveTrust(manifest.ID, opts.Trust),
 		Enabled:     true,
 		InstalledAt: time.Now().UTC().Format(time.RFC3339),
 		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
@@ -293,12 +432,16 @@ func (r *Registry) Install(archivePath string, opts InstallOptions) (Installed, 
 			state.Source = existing.State.Source
 		}
 		if opts.Trust == "" {
-			state.Trust = existing.State.Trust
+			state.Trust = resolveTrust(manifest.ID, existing.State.Trust)
 		}
 	} else {
 		// 权限一律 opt-in：安装时不授予任何能力，由用户在授权确认页逐项勾选。
 		state.GrantedPermissions = []string{}
 	}
+
+	// 特权能力按插件粒度回收：非官方插件不得持有任何特权，
+	// 官方插件也只能持有白名单为它列出的那几项，避免「曾经官方过」留下永久后门。
+	state.GrantedPermissions = stripPrivilegedFor(manifest.ID, IsOfficial(state), state.GrantedPermissions)
 
 	// 旧版本把用户数据放在插件包内（plugins/<id>/data），替换插件包前先把它挪到工作区，
 	// 否则 os.RemoveAll 会把用户数据一起删掉。
@@ -372,7 +515,10 @@ func (r *Registry) UpdateSettings(id string, values map[string]any) (Installed, 
 func (r *Registry) SetPermissions(id string, permissions []string) (Installed, error) {
 	return r.update(id, func(state *State) {
 		// 保持空切片而非 nil，JSON 序列化时统一输出 []，前端无需区分 null 与空数组。
-		state.GrantedPermissions = append(make([]string, 0, len(permissions)), permissions...)
+		granted := append(make([]string, 0, len(permissions)), permissions...)
+		// 特权能力按插件粒度过滤：授权页可选不代表能生效。
+		granted = stripPrivilegedFor(state.ID, IsOfficial(*state), granted)
+		state.GrantedPermissions = granted
 	})
 }
 

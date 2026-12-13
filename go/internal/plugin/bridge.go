@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"noteai/internal/llm"
 	"noteai/internal/model"
@@ -24,6 +25,8 @@ type BridgeDeps struct {
 	Models  func() ([]string, error)
 	DataDir string
 	Audit   *AuditLog
+	// Composer 是插件写输入框的投递队列，以及「会话列表需刷新」的信号位。
+	Composer *ComposerHub
 }
 
 // Bridge 实现插件协议 v1 的宿主能力网关。
@@ -48,18 +51,19 @@ func (b *Bridge) Register(mux *http.ServeMux) {
 	mux.HandleFunc(bridgePrefix+"/llm/complete", b.handleLLMComplete)
 	mux.HandleFunc(bridgePrefix+"/llm/models", b.handleLLMModels)
 	mux.HandleFunc(bridgePrefix+"/host/info", b.handleHostInfo)
+	mux.HandleFunc(bridgePrefix+"/composer/insert", b.handleComposerInsert)
 }
 
 const bridgePrefix = "/plugin-bridge/v1"
 
 type bridgeContext struct {
-	HostVersion  string         `json:"host_version"`
-	PluginID     string         `json:"plugin_id"`
-	Owner        string         `json:"owner"`
-	Locale       string         `json:"locale"`
-	Permissions  []string       `json:"permissions"`
-	DataDir      string         `json:"data_dir"`
-	Settings     map[string]any `json:"settings"`
+	HostVersion string         `json:"host_version"`
+	PluginID    string         `json:"plugin_id"`
+	Owner       string         `json:"owner"`
+	Locale      string         `json:"locale"`
+	Permissions []string       `json:"permissions"`
+	DataDir     string         `json:"data_dir"`
+	Settings    map[string]any `json:"settings"`
 }
 
 // authorize 校验插件身份并返回对应的安装态。
@@ -116,13 +120,13 @@ func (b *Bridge) handleContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := bridgeContext{
-		HostVersion:  b.deps.HostVersion,
-		PluginID:     installed.Manifest.ID,
-		Owner:        owner,
-		Locale:       b.deps.Locale,
-		Permissions:  installed.State.GrantedPermissions,
-		DataDir:      installed.DataDir(),
-		Settings:     installed.Settings(),
+		HostVersion: b.deps.HostVersion,
+		PluginID:    installed.Manifest.ID,
+		Owner:       owner,
+		Locale:      b.deps.Locale,
+		Permissions: installed.State.GrantedPermissions,
+		DataDir:     installed.DataDir(),
+		Settings:    installed.Settings(),
 	}
 	writeBridgeJSON(w, http.StatusOK, payload)
 }
@@ -148,15 +152,8 @@ func (b *Bridge) handleSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Bridge) handleSession(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
 	installed, owner, ok := b.authorize(w, r)
 	if !ok {
-		return
-	}
-	if !b.requirePermission(w, installed, "sessions.read") {
 		return
 	}
 	if owner == "" {
@@ -184,6 +181,20 @@ func (b *Bridge) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 主题文档是唯一可写的资源，且只有官方插件能写；其余资源一律只读。
+	if parts[1] == "topic" && r.Method == http.MethodPut {
+		b.handleTopicWrite(w, r, installed, owner, sessionID)
+		return
+	}
+
+	if r.Method != http.MethodGet {
+		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !b.requirePermission(w, installed, "sessions.read") {
+		return
+	}
+
 	switch parts[1] {
 	case "title":
 		writeBridgeJSON(w, http.StatusOK, map[string]any{"title": b.deps.Sessions.GetTitle(sessionID)})
@@ -204,6 +215,44 @@ func (b *Bridge) handleSession(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeBridgeError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// handleTopicWrite 是唯一的特权写入口：只有官方插件且持有 topics.write 才能调用。
+// 双重校验缺一不可——官方身份防伪造来源，topics.write 防未勾选就写。
+func (b *Bridge) handleTopicWrite(w http.ResponseWriter, r *http.Request, installed Installed, owner, sessionID string) {
+	if !IsOfficial(installed.State) {
+		writeBridgeError(w, http.StatusForbidden, "official plugin required")
+		return
+	}
+	if !b.requirePermission(w, installed, "topics.write") {
+		return
+	}
+
+	var doc model.TopicDocument
+	if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	// UpdatedAt 由宿主盖章，插件传什么都会被覆盖，避免文档时间线被插件写乱。
+	doc.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+
+	if _, _, err := b.deps.Topics.Save(owner, sessionID, doc); err != nil {
+		writeBridgeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// 标题可能随归纳结果变化，标记会话列表待刷新，由前端轮询后重绘。
+	if b.deps.Composer != nil {
+		b.deps.Composer.MarkSessionsDirty(owner)
+	}
+	if b.deps.Audit != nil {
+		b.deps.Audit.Record(AuditEntry{
+			PluginID:   installed.Manifest.ID,
+			Action:     AuditActionCall,
+			Permission: "topics.write",
+			Detail:     "session=" + sessionID,
+		})
+	}
+	writeBridgeJSON(w, http.StatusOK, map[string]any{"topic_document": doc})
 }
 
 func (b *Bridge) handleLLMComplete(w http.ResponseWriter, r *http.Request) {
@@ -336,6 +385,63 @@ func completeWithOptions(client llm.Client, messages []llm.Message, temperature 
 		})
 	}
 	return client.CreateChatCompletion(messages, temperature)
+}
+
+// handleComposerInsert 让插件把一段文本投递到用户的输入框。
+// 插件无法读取输入框内容，只能按 mode 决定插入位置；
+// 用户看到来源提示后可自行编辑、删除或直接不发送。
+func (b *Bridge) handleComposerInsert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	installed, owner, ok := b.authorize(w, r)
+	if !ok {
+		return
+	}
+	if !b.requirePermission(w, installed, "chat.composer") {
+		return
+	}
+	if b.deps.Composer == nil {
+		writeBridgeError(w, http.StatusServiceUnavailable, "composer is unavailable")
+		return
+	}
+
+	var payload struct {
+		Text   string `json:"text"`
+		Mode   string `json:"mode"`
+		Marker string `json:"marker"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if strings.TrimSpace(payload.Text) == "" {
+		writeBridgeError(w, http.StatusBadRequest, "text is required")
+		return
+	}
+	switch payload.Mode {
+	case "", ComposerAppend, ComposerPrepend, ComposerReplaceIfEmpty:
+	default:
+		writeBridgeError(w, http.StatusBadRequest, "invalid mode")
+		return
+	}
+
+	b.deps.Composer.Enqueue(owner, ComposerInsert{
+		PluginID: installed.Manifest.ID,
+		Text:     payload.Text,
+		Mode:     payload.Mode,
+		Marker:   payload.Marker,
+	})
+	if b.deps.Audit != nil {
+		b.deps.Audit.Record(AuditEntry{
+			PluginID:   installed.Manifest.ID,
+			Action:     AuditActionCall,
+			Permission: "chat.composer",
+			Detail:     "mode=" + payload.Mode,
+		})
+	}
+	writeBridgeJSON(w, http.StatusAccepted, map[string]any{"queued": true})
 }
 
 func parseBridgeLimit(raw string) int {

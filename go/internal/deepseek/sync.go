@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"noteai/internal/model"
 	"noteai/internal/store"
 )
 
@@ -69,26 +68,20 @@ type Importer struct {
 	linkStore    *LinkStore
 	sessionStore *store.SessionStore
 	topicStore   *store.TopicStore
-	topicUpdater TopicUpdater
 	pageSize     int
 }
 
-type TopicUpdater interface {
-	Update(messages []model.ChatMessage, latestQuestion, latestAnswer string, existing *model.TopicDocument) (*model.TopicDocument, error)
-}
-
-func NewImporter(client *Client, linkStore *LinkStore, sessionStore *store.SessionStore, topicStore *store.TopicStore, topicUpdater TopicUpdater) *Importer {
+func NewImporter(client *Client, linkStore *LinkStore, sessionStore *store.SessionStore, topicStore *store.TopicStore) *Importer {
 	return &Importer{
 		client:       client,
 		linkStore:    linkStore,
 		sessionStore: sessionStore,
 		topicStore:   topicStore,
-		topicUpdater: topicUpdater,
 		pageSize:     pageSize,
 	}
 }
 
-func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult, error) {
+func (i *Importer) Sync(owner *string, force bool) (*SyncResult, error) {
 	sessions, err := i.client.FetchSessions(i.pageSize)
 	if err != nil {
 		return nil, err
@@ -174,7 +167,7 @@ func (i *Importer) Sync(owner *string, generateTopics, force bool) (*SyncResult,
 			continue
 		}
 
-		err := i.importOne(chatSessionID, localID, title, owner, generateTopics, updatedAt)
+		err := i.importOne(chatSessionID, localID, title, owner, updatedAt)
 		if err != nil {
 			if errors.Is(err, ErrEmptySession) {
 				result.appendSkipped(ImportedSession{
@@ -324,8 +317,6 @@ func (i *Importer) consolidate(chatSessionID string, links []SessionLink, title 
 	}
 	if topic != nil {
 		_, _, _ = i.topicStore.Save(ownerValue(effectiveOwner), survivorID, *topic)
-	} else {
-		_, _, _ = i.topicStore.Save(ownerValue(effectiveOwner), survivorID, fallbackTopicDocument(survivorTitle, messages))
 	}
 
 	for _, link := range sorted {
@@ -365,7 +356,7 @@ func (i *Importer) hasTopic(owner *string, sessionID string) bool {
 	return err == nil && doc != nil
 }
 
-func (i *Importer) importOne(chatSessionID, localID, title string, owner *string, generateTopics bool, updatedAt *string) error {
+func (i *Importer) importOne(chatSessionID, localID, title string, owner *string, updatedAt *string) error {
 	rawMessages, err := i.client.FetchHistory(chatSessionID)
 	if err != nil {
 		return err
@@ -387,35 +378,7 @@ func (i *Importer) importOne(chatSessionID, localID, title string, owner *string
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	})
-	i.writeTopic(owner, localID, title, messages, generateTopics)
 	return nil
-}
-
-func (i *Importer) writeTopic(owner *string, localID, title string, messages []model.ChatMessage, generateTopics bool) {
-	var document *model.TopicDocument
-	if generateTopics && i.topicUpdater != nil {
-		lastQuestion := ""
-		lastAnswer := ""
-		for index := len(messages) - 1; index >= 0; index-- {
-			if lastQuestion == "" && messages[index].Role == "user" {
-				lastQuestion = messages[index].Content
-			}
-			if lastAnswer == "" && messages[index].Role == "assistant" {
-				lastAnswer = messages[index].Content
-			}
-			if lastQuestion != "" && lastAnswer != "" {
-				break
-			}
-		}
-		if updated, err := i.topicUpdater.Update(messages, lastQuestion, lastAnswer, nil); err == nil {
-			document = updated
-		}
-	}
-	if document == nil {
-		fallback := fallbackTopicDocument(title, messages)
-		document = &fallback
-	}
-	_, _, _ = i.topicStore.Save(ownerValue(owner), localID, *document)
 }
 
 func FormatSyncError(err error) string {

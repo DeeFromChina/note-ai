@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -56,6 +57,7 @@ type Server struct {
 	pluginBridge    *plugin.Bridge
 	pluginAPI       *plugin.API
 	pluginAudit     *plugin.AuditLog
+	composerHub     *plugin.ComposerHub
 	mux             *http.ServeMux
 }
 
@@ -101,6 +103,7 @@ func NewServer(settings config.Settings) (*Server, error) {
 	s.pluginSup = plugin.NewSupervisor(registry, version.Current())
 	s.pluginSup.SetDataDir(settings.DataDir)
 	s.pluginAudit = plugin.NewAuditLog(settings.DataDir)
+	s.composerHub = plugin.NewComposerHub()
 	s.pluginBridge = plugin.NewBridge(plugin.BridgeDeps{
 		HostVersion: version.Current(),
 		Locale:      "zh-CN",
@@ -111,11 +114,17 @@ func NewServer(settings config.Settings) (*Server, error) {
 			current := s.currentLLMSettings()
 			return llm.ListModels(current.BaseURL, current.APIKey, current.TimeoutSeconds)
 		},
-		DataDir: settings.DataDir,
-		Audit:   s.pluginAudit,
+		DataDir:  settings.DataDir,
+		Audit:    s.pluginAudit,
+		Composer: s.composerHub,
 	}, registry, s.pluginSup)
 	s.pluginAPI = plugin.NewAPI(registry, s.pluginSup, s.currentUser)
-	s.pluginAPI.SetPluginCenter(settings.PluginCenterURL)
+	// 非法中心地址（非 HTTPS 且非回环）不会带进运行态：SetPluginCenter 内部已降级为空，
+	// 这里只把原因打印出来，避免「配了地址却静默不生效」难以排查。
+	if err := s.pluginAPI.SetPluginCenter(settings.PluginCenterURL); err != nil {
+		fmt.Printf("plugin center disabled: %v\n", err)
+	}
+	s.pluginAPI.SetPluginCenterPubKey(settings.PluginCenterPubKey)
 	s.pluginAPI.SetAudit(s.pluginAudit)
 
 	s.mux = s.buildMux()
@@ -352,6 +361,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/deepseek/login/", s.handleDeepseekLoginJob)
 	mux.HandleFunc("/api/session/", s.handleSession)
 	mux.HandleFunc("/api/chat", s.handleChat)
+	mux.HandleFunc("/api/composer/pending", s.handleComposerPending)
 	mux.HandleFunc("/api/llm/config", s.handleLLMConfig)
 	mux.HandleFunc("/api/llm/models", s.handleLLMModels)
 	mux.HandleFunc("/v1/responses", s.handleResponses)

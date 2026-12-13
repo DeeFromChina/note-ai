@@ -1,6 +1,6 @@
 # 项目知识库索引（INDEX）
 
-<!-- kb-sources: docs/prototype-workspace.html, go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai-migrate/main_test.go, go/cmd/note-ai/launcher_darwin.go, go/cmd/note-ai/launcher_other.go, go/cmd/note-ai/main.go, go/cmd/note-ai/main_test.go, go/internal/auth/auth.go, go/internal/chat/chat.go, go/internal/chat/chat_test.go, go/internal/chat/payload_parity_test.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/browser_login.go, go/internal/deepseek/client.go, go/internal/deepseek/completion.go, go/internal/deepseek/credentials.go, go/internal/deepseek/decode.go, go/internal/deepseek/deepseek_test.go, go/internal/deepseek/httpget.go, go/internal/deepseek/jsonutil.go, go/internal/deepseek/link_store.go, go/internal/deepseek/parity_test.go, go/internal/deepseek/pow.go, go/internal/deepseek/pow_test.go, go/internal/deepseek/process_unix.go, go/internal/deepseek/process_windows.go, go/internal/deepseek/realdata_verify_test.go, go/internal/deepseek/seed_prompt.go, go/internal/deepseek/session_manager.go, go/internal/deepseek/stream.go, go/internal/deepseek/stream_test.go, go/internal/deepseek/sync.go, go/internal/deepseek/transcript.go, go/internal/llm/llm.go, go/internal/llm/llm_test.go, go/internal/model/model.go, go/internal/plugin/api.go, go/internal/plugin/audit.go, go/internal/plugin/bridge.go, go/internal/plugin/manifest.go, go/internal/plugin/plugin_test.go, go/internal/plugin/procattr_unix.go, go/internal/plugin/procattr_windows.go, go/internal/plugin/registry.go, go/internal/plugin/sandbox.go, go/internal/plugin/sandbox_darwin.go, go/internal/plugin/sandbox_darwin_test.go, go/internal/plugin/sandbox_other.go, go/internal/plugin/supervisor.go, go/internal/responses/responses.go, go/internal/responses/responses_test.go, go/internal/store/llm_config_store.go, go/internal/store/notify_store.go, go/internal/store/notify_store_test.go, go/internal/store/session_segment.go, go/internal/store/session_store.go, go/internal/store/store_test.go, go/internal/store/timeutil.go, go/internal/store/timeutil_test.go, go/internal/store/topic_store.go, go/internal/topic/concepts.go, go/internal/topic/digest.go, go/internal/topic/digest_test.go, go/internal/topic/outline.go, go/internal/topic/prompt.go, go/internal/topic/updater.go, go/internal/topic/updater_test.go, go/internal/update/update.go, go/internal/update/update_test.go, go/internal/version/version.go, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/plugins-center.js, go/internal/web/assets/js/plugins-market.js, go/internal/web/assets/js/plugins-panel.js, go/internal/web/assets/js/plugins.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/auth_handlers.go, go/internal/web/auth_handlers_test.go, go/internal/web/chat_handlers.go, go/internal/web/chat_handlers_test.go, go/internal/web/deepseek_handlers.go, go/internal/web/deepseek_handlers_test.go, go/internal/web/embed.go, go/internal/web/index.html, go/internal/web/jobs.go, go/internal/web/llm_handlers.go, go/internal/web/llm_handlers_test.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/session_paging_test.go, go/internal/web/topic_isolation_test.go, go/internal/web/version_handlers.go, go/internal/web/version_handlers_test.go, go/pow-solver/bench_test.go, go/pow-solver/build.sh, go/pow-solver/cmd/pow-solver/main.go, go/pow-solver/keccak.go, go/pow-solver/solve.go, go/pow-solver/solve_test.go, release.sh, tools/e2e_plugin_ui.py, tools/kb_sync.py, tools/req_check.py -->
+<!-- kb-sources: docs/prototype-workspace.html, go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai-migrate/main_test.go, go/cmd/note-ai/launcher_darwin.go, go/cmd/note-ai/launcher_other.go, go/cmd/note-ai/main.go, go/cmd/note-ai/main_test.go, go/internal/auth/auth.go, go/internal/chat/chat.go, go/internal/chat/chat_test.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/browser_login.go, go/internal/deepseek/client.go, go/internal/deepseek/completion.go, go/internal/deepseek/credentials.go, go/internal/deepseek/decode.go, go/internal/deepseek/deepseek_test.go, go/internal/deepseek/httpget.go, go/internal/deepseek/jsonutil.go, go/internal/deepseek/link_store.go, go/internal/deepseek/parity_test.go, go/internal/deepseek/pow.go, go/internal/deepseek/pow_test.go, go/internal/deepseek/process_unix.go, go/internal/deepseek/process_windows.go, go/internal/deepseek/realdata_verify_test.go, go/internal/deepseek/seed_prompt.go, go/internal/deepseek/session_manager.go, go/internal/deepseek/stream.go, go/internal/deepseek/stream_test.go, go/internal/deepseek/sync.go, go/internal/deepseek/transcript.go, go/internal/llm/llm.go, go/internal/llm/llm_test.go, go/internal/model/model.go, go/internal/plugin/api.go, go/internal/plugin/audit.go, go/internal/plugin/bridge.go, go/internal/plugin/manifest.go, go/internal/plugin/plugin_test.go, go/internal/plugin/procattr_unix.go, go/internal/plugin/procattr_windows.go, go/internal/plugin/registry.go, go/internal/plugin/sandbox.go, go/internal/plugin/sandbox_darwin.go, go/internal/plugin/sandbox_darwin_test.go, go/internal/plugin/sandbox_other.go, go/internal/plugin/supervisor.go, go/internal/responses/responses.go, go/internal/responses/responses_test.go, go/internal/store/llm_config_store.go, go/internal/store/notify_store.go, go/internal/store/notify_store_test.go, go/internal/store/session_segment.go, go/internal/store/session_store.go, go/internal/store/store_test.go, go/internal/store/timeutil.go, go/internal/store/timeutil_test.go, go/internal/store/topic_store.go, go/internal/update/update.go, go/internal/update/update_test.go, go/internal/version/version.go, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/plugins-center.js, go/internal/web/assets/js/plugins-market.js, go/internal/web/assets/js/plugins-panel.js, go/internal/web/assets/js/plugins.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/auth_handlers.go, go/internal/web/auth_handlers_test.go, go/internal/web/chat_handlers.go, go/internal/web/chat_handlers_test.go, go/internal/web/deepseek_handlers.go, go/internal/web/deepseek_handlers_test.go, go/internal/web/embed.go, go/internal/web/index.html, go/internal/web/jobs.go, go/internal/web/llm_handlers.go, go/internal/web/llm_handlers_test.go, go/internal/web/server.go, go/internal/web/session_handlers.go, go/internal/web/session_paging_test.go, go/internal/web/topic_isolation_test.go, go/internal/web/version_handlers.go, go/internal/web/version_handlers_test.go, go/pow-solver/bench_test.go, go/pow-solver/build.sh, go/pow-solver/cmd/pow-solver/main.go, go/pow-solver/keccak.go, go/pow-solver/solve.go, go/pow-solver/solve_test.go, release.sh, tools/e2e_plugin_ui.py, tools/kb_sync.py, tools/req_check.py -->
 
 > **这是定位代码的第一入口。** 先在这里查表，命中后直接读目标文件对应符号，不要全局扫描。
 > 未命中时才用 Grep / SearchCodebase，命中后请把新条目补回本文件。
@@ -70,7 +70,8 @@
 | 看一次提问的完整处理 | go/internal/chat/chat.go | 符号:Service.Ask |
 | 看流式提问与回调 | go/internal/chat/chat.go | 符号:Service.AskStream / 符号:StreamCallbacks |
 | 看上下文窗口怎么截断 | go/internal/chat/chat.go | 符号:contextMessageWindow |
-| 看系统提示词怎么构造 | go/internal/chat/chat.go | 符号:buildSystemPrompt |
+| 看新建会话种子提示词怎么构造 | go/internal/deepseek/seed_prompt.go | 符号:buildSeedPrompt |
+| 看续写历史按轮降级 | go/internal/deepseek/seed_prompt.go | 符号:trimHistory |
 | 看 LLM 抽象与 OpenAI 实现 | go/internal/llm/llm.go | 符号:Client |
 | 看无 API Key 时的演示实现 | go/internal/chat/chat.go | 符号:DefaultClient |
 | 看 OpenAI Responses API 兼容层 | go/internal/responses/responses.go | 符号:Service.Create |
@@ -117,24 +118,15 @@
 | 看旧格式（schema 1）检测 | go/internal/dataformat/format.go | 符号:HasLegacySessions |
 | 看当前 schema 常量 | go/internal/dataformat/format.go | 符号:CurrentSchema |
 
-### A6 主题文档生成
+### A6 主题文档（生成已移交官方插件，宿主只留存储与只读）
 
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
-| 看主题文档如何随对话更新 | go/internal/chat/chat.go | 符号:Service.digestSession |
-| 看增量归纳如何按 seq 游标续传 | go/internal/topic/digest.go | 符号:DigestIncremental |
-| 看对话如何切分成归纳块 | go/internal/topic/digest.go | 符号:splitDigestChunks |
-| 看增量块如何并进已有文档 | go/internal/topic/digest.go | 符号:mergeDigestDocument |
-| 看按 seq 范围读取增量消息 | go/internal/store/session_store.go | 符号:SessionStore.LoadRange |
-| 看全量归纳（同步导入用） | go/internal/topic/updater.go | 符号:Updater.Update |
-| 看大纲合并与建议 | go/internal/topic/outline.go | 符号:mergeOutlineNodes |
-| 看大纲节点如何淘汰与状态降级 | go/internal/topic/outline.go | 符号:pruneNodes |
-| 看节点命中/未命中计数如何跨轮继承 | go/internal/topic/updater.go | 符号:inheritState |
-| 看多久触发一次完整重建 | go/internal/topic/outline.go | 符号:needsRebuild |
-| 看概念词典（业务词条，改词条找这里） | go/internal/topic/concepts.go | 符号:conceptGroups |
-| 看概念展示顺序 | go/internal/topic/concepts.go | 符号:conceptOrder |
-| 看主题提示词构造 | go/internal/topic/prompt.go | 符号:buildSummaryPrompt |
-| 看增量归纳提示词构造 | go/internal/topic/prompt.go | 符号:buildDigestPrompt |
+| 看主题文档如何被读取 | go/internal/chat/chat.go | 符号:Service.TopicMarkdown |
+| 看主题文档怎么存取与 owner 隔离 | go/internal/store/topic_store.go | 符号:TopicStore.Load |
+| 看官方插件怎么写回主题文档 | go/internal/plugin/bridge.go | 符号:Bridge.handleTopicWrite |
+| 看归纳生成（已移交官方插件） | 插件 `note-ai.topic-summary` 侧车 | 不在宿主 |
+| 看增量归纳与大纲合并（已移交官方插件） | 插件 `note-ai.topic-summary` 侧车 | 不在宿主 |
 
 ### A6.5 稿件与排期（已移交插件）
 
@@ -221,9 +213,9 @@
 
 | 我想… | 目标文件 | 锚点 |
 |---|---|---|
-| 看请求载荷黄金样本对齐测试 | go/internal/chat/payload_parity_test.go | 文件全文 |
-| 看增量归纳切块 / 游标续传测试 | go/internal/topic/digest_test.go | 文件全文 |
-| 看归纳失败兜底与长会话多块测试 | go/internal/chat/chat_test.go | 符号:TestAskFallsBackWhenFirstChunkFails / 符号:TestAskDigestsLongConversationInMultipleChunks |
+| 看请求载荷黄金样本对齐测试 | go/internal/chat/chat_test.go | 文件全文 |
+| 看提问编排与跨轮累积测试 | go/internal/chat/chat_test.go | 符号:TestAskPersistsMessages / 符号:TestAskAccumulatesMessagesAcrossRounds |
+| 看续写种子提示词与按轮降级测试 | go/internal/deepseek/parity_test.go | 符号:TestParitySeed |
 | 看 LoadRange 游标读取测试 | go/internal/store/store_test.go | 符号:TestSessionStoreLoadRangeFollowsSeqCursor |
 | 看 max_tokens 截断重试测试 | go/internal/llm/llm_test.go | 文件全文 |
 | 看 SSE 解析测试 | go/internal/deepseek/stream_test.go | 文件全文 |
@@ -245,7 +237,6 @@
 | responses | go/internal/responses | OpenAI Responses API 兼容 | MODULES.md#6 |
 | llm | go/internal/llm | LLM 客户端抽象 | MODULES.md#7 |
 | store | go/internal/store | 会话与主题持久化 | MODULES.md#8 |
-| topic | go/internal/topic | 主题文档生成 | MODULES.md#9 |
 | article | go/internal/article | 稿件生成、拆分、批注、改稿、排期 | MODULES.md#9.5 |
 | plugin | go/internal/plugin | 插件清单、注册表、侧车守护、能力网关、管理接口 | MODULES.md#9.6 |
 | dataformat | go/internal/dataformat | schema 版本标记 | MODULES.md#10 |
@@ -317,9 +308,8 @@
 
 | 文件 | 职责 |
 |---|---|
-| go/internal/chat/chat.go | 提问编排：上下文窗口、主题联动、DeepSeek 单链路（无付费兜底） |
-| go/internal/chat/chat_test.go | 提问编排测试（含增量归纳失败兜底、跨批续传、长会话多块、超长消息切分） |
-| go/internal/chat/payload_parity_test.go | 请求载荷黄金样本对齐测试 |
+| go/internal/chat/chat.go | 提问编排：上下文窗口、DeepSeek 单链路（无付费兜底） |
+| go/internal/chat/chat_test.go | 提问编排测试（跨轮累积、空输入、owner 隔离、流式回退） |
 | go/internal/auth/auth.go | 用户名 / 密码校验与哈希 |
 | go/internal/model/model.go | 核心数据模型：消息、大纲节点、主题文档、会话记录 |
 
@@ -363,17 +353,10 @@
 | go/internal/store/notify_store_test.go | 通知存储测试 |
 | go/internal/store/timeutil_test.go | 时间工具测试 |
 
-### E6 topic / responses / llm / 基础设施
+### E6 responses / llm / 基础设施
 
 | 文件 | 职责 |
 |---|---|
-| go/internal/topic/updater.go | 依据对话增量刷新主题文档（全量路径，同步导入用） |
-| go/internal/topic/digest.go | 增量分块归纳：切块、按块调用、按块推进 digested_seq |
-| go/internal/topic/outline.go | 大纲合并、建议引擎、概念子节点 |
-| go/internal/topic/concepts.go | 概念词典与展示顺序（领域业务数据） |
-| go/internal/topic/prompt.go | 主题摘要 / 精炼提示词构造 |
-| go/internal/topic/updater_test.go | 主题更新测试 |
-| go/internal/topic/digest_test.go | 增量归纳测试：切块预算、游标续传、失败保留已成功块 |
 | go/internal/responses/responses.go | OpenAI Responses API 兼容：请求解析、SSE、id 编解码 |
 | go/internal/responses/responses_test.go | Responses 兼容层测试 |
 | go/internal/llm/llm.go | LLM 客户端接口、OpenAI 兼容实现、Demo 实现 |

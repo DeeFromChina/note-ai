@@ -46,6 +46,7 @@ const elements = {
   chatNavRail: document.getElementById("chat-nav-rail"),
   chatNavList: document.getElementById("chat-nav-list"),
   composerForm: document.getElementById("composer-form"),
+  composerSources: document.getElementById("composer-sources"),
   messageInput: document.getElementById("message-input"),
   statusText: document.getElementById("status-text"),
   sendButton: document.getElementById("send-button"),

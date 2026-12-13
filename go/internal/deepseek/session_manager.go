@@ -10,7 +10,6 @@ import (
 
 const (
 	defaultMaxHistoryChars = 6000
-	defaultMaxRecapChars   = 4000
 )
 
 type DeepSeekReply struct {
@@ -27,7 +26,6 @@ type SessionManager struct {
 	linkStore       *LinkStore
 	mu              sync.Mutex
 	maxHistoryChars int
-	maxRecapChars   int
 }
 
 func NewSessionManager(client *Client, linkStore *LinkStore) *SessionManager {
@@ -35,19 +33,18 @@ func NewSessionManager(client *Client, linkStore *LinkStore) *SessionManager {
 		client:          client,
 		linkStore:       linkStore,
 		maxHistoryChars: defaultMaxHistoryChars,
-		maxRecapChars:   defaultMaxRecapChars,
 	}
 }
 
-func (m *SessionManager) Ask(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions) (DeepSeekReply, error) {
-	return m.ask(localSessionID, question, history, recap, options, nil)
+func (m *SessionManager) Ask(localSessionID, question string, history []model.ChatMessage, options CompletionOptions) (DeepSeekReply, error) {
+	return m.ask(localSessionID, question, history, options, nil)
 }
 
-func (m *SessionManager) AskStream(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
-	return m.ask(localSessionID, question, history, recap, options, emit)
+func (m *SessionManager) AskStream(localSessionID, question string, history []model.ChatMessage, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
+	return m.ask(localSessionID, question, history, options, emit)
 }
 
-func (m *SessionManager) ask(localSessionID, question string, history []model.ChatMessage, recap string, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
+func (m *SessionManager) ask(localSessionID, question string, history []model.ChatMessage, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return DeepSeekReply{}, errors.New("question cannot be empty")
@@ -58,7 +55,7 @@ func (m *SessionManager) ask(localSessionID, question string, history []model.Ch
 
 	link, ok := m.linkStore.Get(localSessionID)
 	if !ok {
-		return m.startGeneration(localSessionID, question, history, recap, 1, options, emit)
+		return m.startGeneration(localSessionID, question, history, 1, options, emit)
 	}
 
 	var chatSessionID *string
@@ -71,7 +68,7 @@ func (m *SessionManager) ask(localSessionID, question string, history []model.Ch
 	if err != nil {
 		var invalid *InvalidChatSessionError
 		if asInvalidChatSession(err, &invalid) {
-			return m.startGeneration(localSessionID, question, history, recap, link.Generation+1, options, emit)
+			return m.startGeneration(localSessionID, question, history, link.Generation+1, options, emit)
 		}
 		return DeepSeekReply{}, err
 	}
@@ -98,8 +95,8 @@ func (m *SessionManager) ask(localSessionID, question string, history []model.Ch
 	}, nil
 }
 
-func (m *SessionManager) startGeneration(localSessionID, question string, history []model.ChatMessage, recap string, generation int, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
-	prompt := buildSeedPrompt(recap, history, question, m.maxHistoryChars, m.maxRecapChars)
+func (m *SessionManager) startGeneration(localSessionID, question string, history []model.ChatMessage, generation int, options CompletionOptions, emit func(StreamDelta)) (DeepSeekReply, error) {
+	prompt := buildSeedPrompt(history, question, m.maxHistoryChars)
 
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {

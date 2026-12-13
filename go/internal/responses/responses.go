@@ -184,17 +184,26 @@ func (s *Service) Create(payload map[string]any) (map[string]any, error) {
 		return nil, ErrMissingUserMessage
 	}
 
-	history, recap := s.splitContext(request)
-	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap, deepseek.CompletionOptions{})
+	history := s.splitContext(request)
+	reply, err := s.manager.Ask(request.SessionID, composeQuestion(request), history, deepseek.CompletionOptions{})
 	if err != nil {
 		return nil, err
 	}
 	return s.buildResponse(request, reply), nil
 }
 
-func (s *Service) splitContext(request Request) ([]model.ChatMessage, string) {
+func composeQuestion(request Request) string {
+	question := strings.TrimSpace(request.Question)
+	instructions := strings.TrimSpace(request.Instructions)
+	if instructions == "" {
+		return question
+	}
+	return instructions + "\n\n" + question
+}
+
+func (s *Service) splitContext(request Request) []model.ChatMessage {
 	if request.PreviousResponseID != "" {
-		return []model.ChatMessage{}, request.Instructions
+		return []model.ChatMessage{}
 	}
 	history := make([]model.ChatMessage, 0, len(request.Messages))
 	for _, message := range request.Messages {
@@ -203,7 +212,7 @@ func (s *Service) splitContext(request Request) ([]model.ChatMessage, string) {
 		}
 		history = append(history, message)
 	}
-	return history, request.Instructions
+	return history
 }
 
 type streamEvent struct {
@@ -217,8 +226,8 @@ func (s *Service) Stream(payload map[string]any) ([]streamEvent, error) {
 		return nil, ErrMissingUserMessage
 	}
 
-	history, recap := s.splitContext(request)
-	reply, err := s.manager.Ask(request.SessionID, request.Question, history, recap, deepseek.CompletionOptions{})
+	history := s.splitContext(request)
+	reply, err := s.manager.Ask(request.SessionID, composeQuestion(request), history, deepseek.CompletionOptions{})
 	if err != nil {
 		return nil, err
 	}

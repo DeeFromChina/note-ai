@@ -1,6 +1,6 @@
 # 模块边界（MODULES）
 
-<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/topic/updater.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/plugins-center.js, go/internal/web/assets/js/plugins-market.js, go/internal/web/assets/js/plugins-panel.js, go/internal/web/assets/js/plugins.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/index.html, go/internal/web/partials/main-column.html, go/internal/web/partials/overlays.html, go/internal/web/partials/plugin-panel.html, go/internal/web/partials/sidebar.html, go/internal/web/partials/view-chat.html, go/internal/web/server.go, release.sh -->
+<!-- kb-sources: go/build.sh, go/cmd/note-ai-migrate/main.go, go/cmd/note-ai/main.go, go/internal/chat/chat.go, go/internal/config/config.go, go/internal/dataformat/format.go, go/internal/deepseek/client.go, go/internal/llm/llm.go, go/internal/plugin/bridge.go, go/internal/responses/responses.go, go/internal/store/session_store.go, go/internal/store/topic_store.go, go/internal/update/update.go, go/internal/version/version.go, go/internal/web/assets/css/base.css, go/internal/web/assets/css/chat.css, go/internal/web/assets/css/layout.css, go/internal/web/assets/css/responsive.css, go/internal/web/assets/css/sidebar.css, go/internal/web/assets/css/topic.css, go/internal/web/assets/js/chat.js, go/internal/web/assets/js/composer.js, go/internal/web/assets/js/core.js, go/internal/web/assets/js/deepseek.js, go/internal/web/assets/js/main.js, go/internal/web/assets/js/plugins-center.js, go/internal/web/assets/js/plugins-market.js, go/internal/web/assets/js/plugins-panel.js, go/internal/web/assets/js/plugins.js, go/internal/web/assets/js/sessions.js, go/internal/web/assets/js/state.js, go/internal/web/index.html, go/internal/web/partials/main-column.html, go/internal/web/partials/overlays.html, go/internal/web/partials/plugin-panel.html, go/internal/web/partials/sidebar.html, go/internal/web/partials/view-chat.html, go/internal/web/server.go, release.sh -->
 
 > 每个模块一行：**职责边界 / 依赖方向 / 对外符号**。设计理由与调用时序见 FLOWS.md。
 
@@ -36,7 +36,7 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | 项 | 内容 |
 |---|---|
 | 职责 | HTTP 路由注册、鉴权中间件、请求解析与响应封装、后台任务管理、前端资源内嵌 |
-| 依赖 | chat、deepseek、responses、store、topic、config、version、update |
+| 依赖 | chat、deepseek、responses、store、plugin、config、version、update |
 | 对外符号 | `NewServer`、`Handler`、`buildMux`、`jobManager` |
 | 边界 | 只做协议层转换，不直接读写磁盘文件 |
 
@@ -49,6 +49,7 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | chat_handlers.go | `/api/chat` 与 `/v1/responses` |
 | session_handlers.go | 会话详情、分页、标题、置顶、删除 |
 | deepseek_handlers.go | 账号、登录、凭据校验、同步 |
+| composer_handlers.go | `/api/composer/pending`：前端轮询取走插件注入的输入框文本与会话刷新标记 |
 | version_handlers.go | 版本与更新状态 |
 | jobs.go | 登录 / 同步后台任务状态 |
 | embed.go | `go:embed` 内嵌页面与 assets；`renderPage` 用 `text/template` 组合骨架与区域片段，`-dev` 下每次请求重读磁盘 |
@@ -72,6 +73,7 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | go/internal/web/assets/js/core.js | `boot` / `resolveSession` / 认证 / `apiFetch` / `onSubmit` 等基础逻辑；并承载全局通用 UI 工具 `toast`、`openConfirmModal`、`closeConfirmModal` |
 | go/internal/web/assets/js/sessions.js | 会话列表、时间分组、分页加载、会话菜单 |
 | go/internal/web/assets/js/chat.js | 消息渲染、Markdown、问答导航、主题面板、会话增删改 |
+| go/internal/web/assets/js/composer.js | 输入框注入：`composerApplyInsert`、`composerRenderNotices`、`composerRemoveSource`、`composerPoll`（每 3s 取走宿主队列并渲染来源行） |
 | go/internal/web/assets/js/deepseek.js | DeepSeek 账号与登录、凭据、同步任务、LLM 配置 |
 | go/internal/web/assets/js/plugins.js | 插件宿主桥接：`installPluginHost`、`refreshPlugins`、`renderPluginNav`、`loadPluginAssets` 与导航注入 |
 | go/internal/web/assets/js/plugins-market.js | 插件安装与详情：`openPluginModal`、`togglePlugin`、`uninstallPlugin`、`installPluginFromFile` |
@@ -80,9 +82,9 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | go/internal/web/assets/js/main.js | 仅调用 `boot()`，必须最后加载 |
 | go/internal/web/assets/css/base.css | 变量、重置、滚动条、品牌标记 |
 | go/internal/web/assets/css/layout.css | 页面骨架、侧边导航与表单 |
-| go/internal/web/assets/css/sidebar.css | 侧边栏、账号菜单、会话项、聊天/主题面板骨架 |
+| go/internal/web/assets/css/sidebar.css | 侧边栏、账号菜单、会话项、聊天面板骨架 |
 | go/internal/web/assets/css/chat.css | 引导卡片、消息气泡、Markdown 渲染、输入区 |
-| go/internal/web/assets/css/topic.css | 主题面板、大纲树、模态框与表单按钮 |
+| go/internal/web/assets/css/topic.css | 模态框、表单与按钮（含模型选择、LLM 调参）；主题面板样式已随归纳移交插件移除 |
 | go/internal/web/assets/css/responsive.css | 响应式断点 |
 
 ## 4. chat（go/internal/chat）
@@ -159,24 +161,21 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | notify_store.go | 通知记录 |
 | timeutil.go | 时间解析与格式化工具 |
 
-## 9. topic（go/internal/topic）
+## 9. topic（已移交官方插件）
 
 | 项 | 内容 |
 |---|---|
-| 职责 | 依据对话增量生成/刷新主题文档：增量分块归纳、大纲合并、建议引擎、提示词构造 |
-| 依赖 | llm、model、store |
-| 对外符号 | `Updater`、`SuggestionEngine`、`mergeOutlineNodes`、`buildSummaryPrompt`、`buildDigestPrompt`、`DigestIncremental`、`DigestReadBatch` |
-| 边界 | 只产出 `model.TopicDocument`，落盘由 store 负责 |
+| 现状 | 宿主不再包含 `go/internal/topic` 包，也不在提问链路生成任何归纳内容；归纳生成由官方插件 `note-ai.topic-summary` 侧车完成 |
+| 宿主保留的能力 | 主题文档存储 `store.TopicStore`、只读端点 `GET /plugin-bridge/v1/sessions/{id}/topic`、特权写回 `PUT …/topic`（仅官方插件） |
+| 边界 | 宿主只读、只存、只校验；归纳时机、分块、大纲与提示词全部由插件自行决定，宿主不调用也不唤醒插件 |
 
 文件分工：
 
 | 文件 | 负责 |
 |---|---|
-| outline.go | 大纲合并算法、建议引擎 |
-| concepts.go | 概念词典与展示顺序（领域业务数据，与算法分离） |
-| prompt.go | 摘要 / 精炼 / 增量归纳提示词构造 |
-| updater.go | 全量归纳 `Update`，以及 token 预算等共用辅助 |
-| digest.go | 增量分块归纳：`DigestIncremental`、`splitDigestChunks`、`mergeDigestDocument` |
+| go/internal/store/topic_store.go | 主题文档读写、owner 隔离、`RenderTopicMarkdown` |
+| go/internal/chat/chat.go | `Service.TopicMarkdown` 只读渲染，不含生成逻辑 |
+| go/internal/plugin/bridge.go | `handleTopicWrite` 特权写回：校验 official + `topics.write` 后落盘并标记会话待刷新 |
 
 ## 9.5 article（已移交插件）
 
@@ -192,7 +191,7 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 |---|---|
 | 职责 | 插件运行时：清单解析与校验、插件包安装/卸载、侧车进程守护、宿主能力网关、前端插件管理接口与业务代理 |
 | 依赖 | model、store（经 BridgeDeps 注入）、dataformat |
-| 对外符号 | `Manifest`、`Registry`、`Supervisor`、`Bridge`、`API`、`CompareVersions` |
+| 对外符号 | `Manifest`、`Registry`、`Supervisor`、`Bridge`、`API`、`ComposerHub`、`CompareVersions` |
 | 边界 | 宿主只提供数据读取、用户上下文与 LLM 代调用；插件业务逻辑全部在插件自身的独立项目里，宿主不内置任何插件功能 |
 
 文件分工：
@@ -200,12 +199,14 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | 文件 | 负责 |
 |---|---|
 | manifest.go | 清单结构、字段校验、权限白名单、挂载点类型、版本下限与语义化版本比较 |
-| registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与权限更新、路径穿越防护；插件包（`plugins/<id>`）与工作区（`workspaces/<id>`）分离，记录 owner / 来源 / 信任标记，支持安装包 SHA-256 校验 |
+| registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与权限更新、路径穿越防护；插件包（`plugins/<id>`）与工作区（`workspaces/<id>`）分离，记录 owner / 来源 / 信任标记，支持安装包 SHA-256 校验；`verifyCatalogMatch` 校验清单与目录条目的 id/version/permissions 一致，`verifyPrivilegedDeclarations` 拒绝白名单外的特权声明，`stripPrivilegedFor` 按插件粒度过滤特权 |
+| catalog.go | 中心目录条目签名：`catalogSignaturePayload` 生成五段规范化载荷，`verifyCatalogSignature` 用内置 ed25519 公钥验签；公钥为空时 fail closed |
 | supervisor.go | 侧车启动、Unix Socket / TCP 传输、健康检查、崩溃退避重启、优雅终止；注入工作区环境变量并套上平台沙箱 |
 | sandbox.go / sandbox_darwin.go / sandbox_other.go | 插件进程文件系统边界：macOS 用 `sandbox-exec` 黑名单策略屏蔽宿主数据目录，仅放行本插件工作区；非 macOS 为空实现 |
-| bridge.go | 宿主能力网关 `/plugin-bridge/v1/*`：token 鉴权、端点级权限校验、owner 隔离（owner 以安装态为准，不信任请求头）、会话列表与详情、LLM 代调用、模型清单、宿主信息 |
+| bridge.go | 宿主能力网关 `/plugin-bridge/v1/*`：token 鉴权、端点级权限校验、owner 隔离（owner 以安装态为准，不信任请求头）、会话列表与详情、LLM 代调用、模型清单、宿主信息；另有特权写回 `handleTopicWrite`（仅 official + `topics.write`）与注入通道 `handleComposerInsert`（需 `chat.composer`） |
+| composer.go | 输入框注入队列 `ComposerHub`：按 owner 隔离缓存 `ComposerInsert`，附带「会话列表待刷新」信号，由前端轮询取走；宿主不在发送路径调用插件 |
 | audit.go | 插件能力审计：授予 / 撤销 / 调用三类记录以 JSONL 追加写入数据目录，提供按插件倒序读取与调用计数 |
-| api.go | 宿主管理接口 `/api/plugins/*`：列表、三种安装入口（中心/地址/文件）、启停、设置、权限、静态资源、业务代理；另有 `/api/plugin-center/catalog` 目录拉取 |
+| api.go | 宿主管理接口 `/api/plugins/*`：列表、三种安装入口（中心/地址/文件）、启停、设置、权限、静态资源、业务代理；另有 `/api/plugin-center/catalog` 目录拉取。中心地址由 `SetPluginCenter` 强制 HTTPS（`http` 仅放行回环），`SetPluginCenterPubKey` 注入验签公钥 |
 | procattr_unix.go / procattr_windows.go | 跨平台进程组属性，保证终止时能带走子进程 |
 | plugin_test.go | 清单解析、安装卸载、路径穿越、侧车启动、网关鉴权与接口测试 |
 | sandbox_darwin_test.go | 沙箱边界专项测试：验证插件进程读不到宿主数据、写不了宿主目录、仅能读写自身工作区 |
