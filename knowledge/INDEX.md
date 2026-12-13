@@ -166,7 +166,7 @@
 | 看语义化版本比较 | go/internal/plugin/manifest.go | 符号:CompareVersions / 符号:splitVersion |
 | 看插件包解压与安装 | go/internal/plugin/registry.go | 符号:Registry.Install |
 | 看插件卸载与状态持久化 | go/internal/plugin/registry.go | 符号:Registry.Uninstall / 符号:Registry.SetState |
-| 看插件设置与授权变更 | go/internal/plugin/registry.go | 符号:Registry.UpdateSettings / 符号:Registry.UpdateLicense |
+| 看插件设置与权限变更 | go/internal/plugin/registry.go | 符号:Registry.UpdateSettings / 符号:Registry.SetPermissions |
 | 看路径穿越防护 | go/internal/plugin/registry.go | 符号:safeJoin |
 | 看侧车进程如何被拉起与守护 | go/internal/plugin/supervisor.go | 符号:Supervisor.Start |
 | 看健康检查与崩溃重启 | go/internal/plugin/supervisor.go | 符号:Supervisor.healthLoop / 符号:Supervisor.monitor |
@@ -185,7 +185,7 @@
 | 看前端插件运行时与 window.NoteAI.host | go/internal/web/assets/js/plugins.js | 文件全文 |
 | 看插件视图如何挂到侧边导航 | go/internal/web/assets/js/plugins.js | 符号:renderPluginNav / 符号:syncPluginViews |
 | 看插件中心页签与卡片渲染（宿主内置固定首 tab） | go/internal/web/assets/js/plugins-center.js | 符号:ensurePinnedPanelTab / 符号:panelCenterCard / 符号:panelCenterShell |
-| 看插件详情弹窗（授权/权限/设置） | go/internal/web/assets/js/plugins-market.js | 符号:openPluginModal / 符号:bindPluginModalActions |
+| 看插件详情弹窗（权限/设置） | go/internal/web/assets/js/plugins-market.js | 符号:openPluginModal / 符号:bindPluginModalActions |
 | 看前端如何上传安装插件包 | go/internal/web/assets/js/plugins-market.js | 符号:installPluginFromFile |
 | 看安装后的权限确认弹窗 | go/internal/web/assets/js/plugins-market.js | 符号:openPluginConsent / 符号:pluginPermissionsForm |
 | 看卸载/停用后清理残留导航与资源 | go/internal/web/assets/js/plugins.js | 符号:prunePluginRegistrations |
@@ -294,7 +294,7 @@
 | go/internal/web/assets/js/chat.js | 消息渲染、Markdown（含表格与嵌套列表）、思考过程分段、导航、主题面板与会话增删改（`renderMarkdown` / `renderTable` / `splitTableRow` / `isTableSeparator` / `formatInline` / `splitThinking` / `renderThinking` / `renderTopic` / `appendMessages`） |
 | go/internal/web/assets/js/deepseek.js | DeepSeek 账号、登录、凭据与同步任务、LLM 配置（`renderAccountMenu` / `saveLLMConfig` / `pollHistorySync`） |
 | go/internal/web/assets/js/plugins.js | 前端插件运行时核心：`window.NoteAI.host` 契约、插件资源加载、侧边导航挂载与视图渲染、系统初始化（`refreshPlugins` / `renderPluginNav` / `syncPluginViews` / `initPluginSystem`） |
-| go/internal/web/assets/js/plugins-market.js | 插件安装与详情流程：详情弹窗、授权与权限确认、中心/地址/文件三种安装入口、启停与卸载（`openPluginModal` / `installPluginFromFile` / `openPluginConsent` / `applyPluginUpdate`） |
+| go/internal/web/assets/js/plugins-market.js | 插件安装与详情流程：详情弹窗、权限确认、中心/地址/文件三种安装入口、启停与卸载（`openPluginModal` / `installPluginFromFile` / `openPluginConsent` / `applyPluginUpdate`） |
 | go/internal/web/assets/js/plugins-center.js | 右侧伪浏览器固定首 tab「插件中心」：页签置顶规则、卡片与状态渲染、隔离 iframe 页面生成（`ensurePinnedPanelTab` / `activatePanelCenter` / `panelCenterCard` / `panelCenterShell`） |
 | go/internal/web/assets/js/plugins-panel.js | 右侧伪浏览器面板：panel 视图 tab 管理、隔离 iframe 壳、postMessage RPC、面板宽度拖拽与折叠（`renderPanelFrame` / `syncPluginPanel` / `handlePanelMessage` / `initPluginPanel`） |
 | go/internal/web/assets/js/main.js | 入口调用（`boot()`），必须最后加载 |
@@ -393,11 +393,11 @@
 | 文件 | 职责 |
 |---|---|
 | go/internal/plugin/manifest.go | 插件清单结构、字段校验、权限白名单、版本下限与语义化版本比较 |
-| go/internal/plugin/registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与授权更新 |
+| go/internal/plugin/registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与权限更新 |
 | go/internal/plugin/supervisor.go | 侧车启动、健康检查、崩溃重启、优雅终止 |
 | go/internal/plugin/bridge.go | 宿主能力网关：token 鉴权、端点级权限校验、owner 隔离、会话读取、LLM 代调用、模型清单、宿主信息 |
-| go/internal/plugin/audit.go | 插件能力审计：授权 / 撤销 / 调用记录以 JSONL 落盘，支持按插件倒序读取与调用计数 |
-| go/internal/plugin/api.go | 插件管理接口：列表、安装、启停、设置、授权、静态资源、业务代理 |
+| go/internal/plugin/audit.go | 插件能力审计：授予 / 撤销 / 调用记录以 JSONL 落盘，支持按插件倒序读取与调用计数 |
+| go/internal/plugin/api.go | 插件管理接口：列表、安装、启停、设置、权限、静态资源、业务代理 |
 | go/internal/plugin/procattr_unix.go | Unix 进程组属性（终止时带走子进程） |
 | go/internal/plugin/procattr_windows.go | Windows 进程组属性 |
 | go/internal/plugin/plugin_test.go | 清单、注册表、侧车启动、网关鉴权测试 |

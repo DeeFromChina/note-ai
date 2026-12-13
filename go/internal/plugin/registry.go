@@ -73,30 +73,7 @@ type State struct {
 	UpdatedAt          string         `json:"updated_at"`
 	GrantedPermissions []string       `json:"granted_permissions"`
 	Settings           map[string]any `json:"settings"`
-	License            License        `json:"license"`
 	LastError          string         `json:"last_error,omitempty"`
-}
-
-// License 记录授权状态。免费插件恒为 valid。
-type License struct {
-	Valid     bool   `json:"valid"`
-	SKU       string `json:"sku,omitempty"`
-	ExpiresAt string `json:"expires_at,omitempty"`
-	TrialEnds string `json:"trial_ends_at,omitempty"`
-}
-
-func (l License) Active() bool {
-	if !l.Valid {
-		return false
-	}
-	if l.ExpiresAt == "" {
-		return true
-	}
-	deadline, err := time.Parse(time.RFC3339, l.ExpiresAt)
-	if err != nil {
-		return true
-	}
-	return time.Now().UTC().Before(deadline)
 }
 
 // Installed 是清单 + 安装态的组合视图。
@@ -302,14 +279,12 @@ func (r *Registry) Install(archivePath string, opts InstallOptions) (Installed, 
 		InstalledAt: time.Now().UTC().Format(time.RFC3339),
 		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
 		Settings:    manifest.DefaultSettings(),
-		License:     defaultLicense(manifest),
 	}
 	if exists {
 		state.Owner = existing.State.Owner
 		state.InstalledAt = existing.State.InstalledAt
 		state.Enabled = existing.State.Enabled
 		state.GrantedPermissions = existing.State.GrantedPermissions
-		state.License = existing.State.License
 		for key, value := range existing.State.Settings {
 			state.Settings[key] = value
 		}
@@ -394,12 +369,6 @@ func (r *Registry) UpdateSettings(id string, values map[string]any) (Installed, 
 	})
 }
 
-func (r *Registry) SetLicense(id string, license License) (Installed, error) {
-	return r.update(id, func(state *State) {
-		state.License = license
-	})
-}
-
 func (r *Registry) SetPermissions(id string, permissions []string) (Installed, error) {
 	return r.update(id, func(state *State) {
 		// 保持空切片而非 nil，JSON 序列化时统一输出 []，前端无需区分 null 与空数组。
@@ -479,19 +448,6 @@ func ArchiveSHA256(archivePath string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func defaultLicense(manifest Manifest) License {
-	if manifest.Pricing.Model == PricingFree || manifest.Activation.Type == ActivationNone {
-		return License{Valid: true}
-	}
-	license := License{Valid: false, SKU: manifest.Pricing.SKU}
-	if manifest.Pricing.TrialDays > 0 {
-		license.Valid = true
-		license.TrialEnds = time.Now().UTC().AddDate(0, 0, manifest.Pricing.TrialDays).Format(time.RFC3339)
-		license.ExpiresAt = license.TrialEnds
-	}
-	return license
 }
 
 func extractArchive(archivePath, destDir string) error {

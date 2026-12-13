@@ -37,7 +37,7 @@ python3 tools/kb_sync.py --verify-requirements  # 校验需求文档编号/验�
 - 索引：`requirements/README.md` 维护一张表（日期 / 需求 / 状态 / 确认时间 / 完成时间），每新增一篇补一行，状态变更时更新。
 - 范围一栏必须用「任务范围确认」节的三问填写：改哪一层、以哪套实现为准、入口在哪；并**列出本次允许改动的文件清单**（供 `common_rules.md` N3 的范围闸门逐文件核对）。
 - 验收一栏必须是可执行命令（如 `cd go && go test ./...`、`python3 tools/e2e_plugin_ui.py`），禁止写「自测通过」这类无法复现的表述。
-- 归属：`requirements/` 不参与构建、不被 `tools/kb_sync.py` 扫描（它只扫 `knowledge/*.md` 与 `docs/*.md`），且纳入版本控制（与 `docs/` 不同）。
+- 归属：`requirements/` 不参与构建、不被 `tools/kb_sync.py` 扫描（它只扫 `knowledge/*.md` 与 `docs/*.md`），且纳入版本控制（与 `docs/` 默认排除不同）。
 - 极简改动（如改错别字、改单行文案）可在文档「待确认项」写「极简改动，无需确认」，仍需用户点头后才能动手。
 - 变更时更新原文档并标出变更点，不要新建第二篇；需求作废时状态改「已作废」并保留文件。
 
@@ -172,41 +172,45 @@ python3 tools/kb_sync.py --verify-requirements  # 校验需求文档编号/验�
 - 与 `logs/slow-scenarios/` 的分工：慢任务记「效率」，事故记「正确性」；同一事件既是慢又是错时，两边各记一篇并互相引用，不合并。
 - 收敛：同一根因归类第 2 次出现，必须当次改规则或流程，并在「已处置」写明改了哪一条。
 
-## 私有代码与开源仓分离（付费功能不入公开仓库）
+## 私有代码与开源仓分离（私有实现不入公开仓库）
 
-本项目公开托管在 `https://github.com/DeeFromChina/note-ai.git`，但插件中心含付费功能，**不能把付费实现推到公开仓库**。本节规定代码如何分居，避免「想提交又不敢提交」导致需求文档也失去版本化。
+本项目公开托管在 `https://github.com/DeeFromChina/note-ai.git`，但仓库同时承载不对外发布的私有实现，**不能把私有实现推到公开仓库**。本节规定代码如何分居，避免「想提交又不敢提交」导致需求文档也失去版本化。
 
-核心原则：**公开仓保持可构建、可发布；私有实现放本地未跟踪目录或私有仓。** 公开仓里只允许出现「接口 + 桩实现」，不允许出现付费业务逻辑、密钥、定价策略。
+核心原则：**公开仓保持可构建、可发布；私有实现放本地未跟踪目录或私有仓。** 公开仓里只允许出现「接口 + 桩实现」，不允许出现私有业务逻辑、密钥、内部策略。
 
 | 编号 | 约束 |
 |---|---|
-| R-PRIV-1 | **默认私有，显式公开**：新增文件默认不进公开仓，只有确认不含付费逻辑、密钥、定价策略时才 `git add`。禁止 `git add -A` / `git add .` 一把梭 |
-| R-PRIV-2 | **私有实现放独立目录并 gitignore**：付费插件源码放 `private/`（或 `plugins-private/`）并写入 `.gitignore`；公开仓只留目录说明，不放实现 |
-| R-PRIV-3 | **公开仓留接口不留实现**：`go/internal/plugin/` 只放运行时与能力网关（`API.Register`、`bridge`、`manifest`）；付费插件的业务实现不得进入该目录 |
-| R-PRIV-4 | **前端付费视图同样隔离**：含付费逻辑的前端文件（如插件市场里的定价 / 支付 / 授权校验）不得留在 `go/internal/web/assets/js/` 的公开部分；必须拆到 `private/` 并由构建脚本按需注入，或改为运行时从私有插件加载 |
-| R-PRIV-5 | **禁止把密钥写进代码**：付费相关密钥、接口地址、许可证校验串一律走环境变量或本地配置，`.env` 已在 `.gitignore` 中，不得回填到源码或注释 |
-| R-PRIV-6 | **提交前逐文件确认**：提交前必须跑 `git status --porcelain` 逐条看，对每个新增文件回答「是否含付费逻辑」，答不上来就不提交 |
-| R-PRIV-7 | **需求文档与规则始终公开**：`requirements/`、`.trae/rules/`、`logs/incidents/` 不含付费实现，必须进公开仓——它们正是「被改了能追溯」的载体，不能因为怕泄露而一并排除 |
+| R-PRIV-1 | **默认私有，显式公开**：新增文件默认不进公开仓，只有确认不含私有逻辑、密钥、内部策略时才 `git add`。禁止 `git add -A` / `git add .` 一把梭 |
+| R-PRIV-2 | **私有实现放独立目录并 gitignore**：私有插件源码放 `private/`（或 `plugins-private/`）并写入 `.gitignore`；公开仓只留目录说明，不放实现 |
+| R-PRIV-3 | **公开仓留接口不留实现**：`go/internal/plugin/` 只放运行时与能力网关（`API.Register`、`bridge`、`manifest`）；私有插件的业务实现不得进入该目录 |
+| R-PRIV-4 | **前端私有视图同样隔离**：含私有逻辑的前端文件不得留在 `go/internal/web/assets/js/` 的公开部分；必须拆到 `private/` 并由构建脚本按需注入，或改为运行时从私有插件加载 |
+| R-PRIV-5 | **禁止把密钥写进代码**：私有相关密钥、接口地址、校验串一律走环境变量或本地配置，`.env` 已在 `.gitignore` 中，不得回填到源码或注释 |
+| R-PRIV-6 | **提交前逐文件确认**：提交前必须跑 `git status --porcelain` 逐条看，对每个新增文件回答「是否含私有逻辑」，答不上来就不提交 |
+| R-PRIV-7 | **需求文档与规则始终公开**：`requirements/`、`.trae/rules/`、`logs/incidents/` 不含私有实现，必须进公开仓——它们正是「被改了能追溯」的载体，不能因为怕泄露而一并排除 |
 | R-PRIV-8 | **私有仓方案**：若私有实现需要版本化，建独立私有仓（如 `note-ai-private`），或在本仓用 git submodule 指向私有仓；不得把私有代码塞进公开仓的历史里再删（历史不可删干净） |
 
 **推荐目录布局**
 
 ```
 note-ai/                    公开仓
-├── go/internal/plugin/     运行时 + 能力网关（无付费逻辑）
-├── go/internal/web/assets/ 公开前端（不含定价/支付/授权校验）
+├── go/internal/plugin/     运行时 + 能力网关（无私有逻辑）
+├── go/internal/web/assets/ 公开前端（不含私有业务逻辑）
 ├── requirements/           需求文档（公开，需版本化）
+├── docs/PLUGIN_DEVELOPER_GUIDE.md  插件开发者指南（公开，白名单例外）
+├── docs/其他文档           本地知识空间（.gitignore 默认排除）
 ├── .trae/rules/            规则（公开）
 ├── logs/incidents/         事故记录（公开）
 └── private/                私有实现（.gitignore 排除）
-    ├── plugins/            付费插件源码
-    └── web/                付费前端片段
+    ├── plugins/            私有插件源码
+    └── web/                私有前端片段
 ```
+
+**`docs/` 的白名单例外**：`.gitignore` 用 `docs/*` + `!docs/PLUGIN_DEVELOPER_GUIDE.md` 只放行插件开发者指南一份文件，其余 `docs/` 内容仍不入公开仓。该指南只描述已发布的 `note-ai.plugin/v1` 契约，不含私有实现、密钥与内部策略，符合 R-PRIV-3 的「公开仓只留接口」原则。新增公开文档时必须逐份评估并显式加白名单，禁止把 `docs/` 整体放开。
 
 **提交前自检（三步）**
 
-1. `git status --porcelain` —— 逐文件判断是否含付费逻辑。
-2. `git diff --cached` —— 确认暂存区没有定价 / 支付 / 密钥字样。
+1. `git status --porcelain` —— 逐文件判断是否含私有逻辑。
+2. `git diff --cached` —— 确认暂存区没有内部策略 / 密钥字样。
 3. 单独提交需求文档：`git add requirements/ && git commit -m "req(...): ..."`。
 
 ## 任务范围确认（先反问再动手）
@@ -305,7 +309,7 @@ note-ai/                    公开仓
 - 模板：`logs/slow-scenarios/_TEMPLATE.md`，新建日志时复制该模板，按 L4 七项逐条填写，不得删项。
 - 索引：`logs/slow-scenarios/README.md` 维护一张表（日期 / 场景 / 根因归类 / 是否已改进），每新增一篇日志必须补一行。
 - 归属：`logs/` **不参与构建、不被 `tools/kb_sync.py` 扫描**（它只扫 `knowledge/*.md` 与 `docs/*.md`），因此日志不会污染知识库的 kb-sources 声明。
-- 版本控制：`logs/` 默认纳入仓库（与 `docs/` 不同，后者被 `.gitignore` 排除），以便跨机器与跨会话复盘；若某篇含敏感内容，先在文内脱敏，不要整目录忽略。
+- 版本控制：`logs/` 默认纳入仓库（与 `docs/` 默认排除不同），以便跨机器与跨会话复盘；若某篇含敏感内容，先在文内脱敏，不要整目录忽略。
 - 收敛要求：同一根因归类出现第 2 次，必须当次改 `project_rules.md` 或流程，并在该日志的「改进动作」里写明改了哪一条。
 
 ## 注意事项

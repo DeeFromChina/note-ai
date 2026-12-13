@@ -19,7 +19,7 @@ const pluginPermissionMeta = {
   "host.info": {
     label: "读取宿主版本与语言",
     risk: "low",
-    hint: "仅宿主版本、界面语言与当前插件授权状态。",
+    hint: "仅宿主版本与界面语言。",
   },
 };
 
@@ -35,17 +35,6 @@ function pluginPermissionMetaOf(permission) {
 
 function pluginPermissionLabel(permission) {
   return pluginPermissionMetaOf(permission).label;
-}
-
-function pluginLicenseLabel(plugin) {
-  if (plugin.activation && plugin.activation.type === "none") return "无需授权";
-  if (plugin.pricing && plugin.pricing.model === "free") return "免费授权";
-  if (plugin.licensed) {
-    const trial = plugin.trial_ends_at && plugin.expires_at === plugin.trial_ends_at;
-    if (trial) return `试用中 · 至 ${plugin.expires_at.slice(0, 10)}`;
-    return plugin.expires_at ? `已授权 · 至 ${plugin.expires_at.slice(0, 10)}` : "已授权";
-  }
-  return "未授权";
 }
 
 function findPlugin(pluginId) {
@@ -179,42 +168,12 @@ function pluginPermissionsForm(plugin, options = {}) {
   return `<div class="plugin-permissions">${items.join("")}</div>`;
 }
 
-function pluginLicenseForm(plugin) {
-  const activation = plugin.activation || {};
-  if (activation.type === "none") {
-    return '<p class="modal-hint">该插件无需授权，安装后即可使用。</p>';
-  }
-  const status = pluginLicenseLabel(plugin);
-  const sku = escapeHtml((plugin.pricing && plugin.pricing.sku) || "");
-  const skuLine = sku ? `<p class="modal-hint">对应商品：${sku}</p>` : "";
-  return `
-    <p class="modal-hint">当前状态：${escapeHtml(status)}</p>
-    ${skuLine}
-    <label class="plugin-field">
-      <span>授权码</span>
-      <input class="auth-input" id="plugin-license-sku" type="text" placeholder="粘贴购买后获得的授权码" />
-    </label>
-    <label class="plugin-field">
-      <span>有效期（可留空表示长期有效）</span>
-      <input class="auth-input" id="plugin-license-expires" type="date" value="${escapeHtml((plugin.expires_at || "").slice(0, 10))}" />
-    </label>
-    <div class="modal-actions">
-      <button class="modal-secondary" id="plugin-license-clear" type="button">清除授权</button>
-      <button class="modal-primary" id="plugin-license-save" type="button">保存授权</button>
-    </div>
-  `;
-}
-
 function openPluginModal(pluginId) {
   const plugin = findPlugin(pluginId);
   if (!plugin || !elements.pluginModal) return;
   elements.pluginModalTitle.textContent = plugin.name;
   elements.pluginModalBody.innerHTML = `
     <p class="plugin-modal-summary">${escapeHtml(plugin.summary || "暂无简介")}</p>
-    <section class="plugin-modal-section">
-      <h4>授权</h4>
-      ${pluginLicenseForm(plugin)}
-    </section>
     <section class="plugin-modal-section">
       <h4>权限</h4>
       ${pluginPermissionsForm(plugin)}
@@ -239,8 +198,8 @@ function openPluginModal(pluginId) {
   loadPluginAudit(pluginId);
 }
 
-// loadPluginAudit 读取该插件的授权变更与调用记录。
-// 审计是旁路信息，读取失败只提示，不影响授权与设置操作。
+// loadPluginAudit 读取该插件的权限变更与调用记录。
+// 审计是旁路信息，读取失败只提示，不影响权限与设置操作。
 async function loadPluginAudit(pluginId) {
   const container = document.getElementById("plugin-audit-body");
   if (!container) return;
@@ -265,7 +224,7 @@ function pluginAuditView(payload) {
     ? `<ul class="plugin-audit-calls">${callLines.join("")}</ul>`
     : '<p class="modal-hint">该插件尚未调用任何宿主能力。</p>';
   if (!entries.length) {
-    return `${callBlock}<p class="modal-hint">暂无授权变更记录。</p>`;
+    return `${callBlock}<p class="modal-hint">暂无权限变更记录。</p>`;
   }
   const actionLabel = { grant: "授予", revoke: "撤销", call: "调用" };
   const rows = entries.map((entry) => {
@@ -325,49 +284,6 @@ function openPluginConsent(pluginId) {
 }
 
 function bindPluginModalActions(pluginId) {
-  const saveLicense = document.getElementById("plugin-license-save");
-  if (saveLicense) {
-    saveLicense.addEventListener("click", async () => {
-      const sku = document.getElementById("plugin-license-sku").value.trim();
-      const expires = document.getElementById("plugin-license-expires").value.trim();
-      if (!sku) {
-        toast("请先填写授权码");
-        return;
-      }
-      const expiresAt = expires ? `${expires}T00:00:00Z` : "";
-      try {
-        const payload = await pluginRequest(pluginId, "/license", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ valid: true, sku, expires_at: expiresAt }),
-        });
-        applyPluginUpdate(payload.plugin);
-        toast("授权已保存");
-        closePluginModal();
-        await refreshPlugins();
-      } catch (error) {
-        toast(error.message);
-      }
-    });
-  }
-  const clearLicense = document.getElementById("plugin-license-clear");
-  if (clearLicense) {
-    clearLicense.addEventListener("click", async () => {
-      try {
-        const payload = await pluginRequest(pluginId, "/license", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ valid: false, sku: "", expires_at: "" }),
-        });
-        applyPluginUpdate(payload.plugin);
-        toast("已清除授权");
-        closePluginModal();
-        await refreshPlugins();
-      } catch (error) {
-        toast(error.message);
-      }
-    });
-  }
   const savePermissions = document.getElementById("plugin-permissions-save");
   if (savePermissions) {
     savePermissions.addEventListener("click", async () => {

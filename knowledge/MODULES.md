@@ -200,12 +200,12 @@ macOS `.app` 采用「启动器 + 守护进程」双层结构：`Info.plist` 的
 | 文件 | 负责 |
 |---|---|
 | manifest.go | 清单结构、字段校验、权限白名单、挂载点类型、版本下限与语义化版本比较 |
-| registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与授权更新、路径穿越防护；插件包（`plugins/<id>`）与工作区（`workspaces/<id>`）分离，记录 owner / 来源 / 信任标记，支持安装包 SHA-256 校验 |
+| registry.go | `.nap` 包解压安装、卸载、状态持久化、设置与权限更新、路径穿越防护；插件包（`plugins/<id>`）与工作区（`workspaces/<id>`）分离，记录 owner / 来源 / 信任标记，支持安装包 SHA-256 校验 |
 | supervisor.go | 侧车启动、Unix Socket / TCP 传输、健康检查、崩溃退避重启、优雅终止；注入工作区环境变量并套上平台沙箱 |
 | sandbox.go / sandbox_darwin.go / sandbox_other.go | 插件进程文件系统边界：macOS 用 `sandbox-exec` 黑名单策略屏蔽宿主数据目录，仅放行本插件工作区；非 macOS 为空实现 |
 | bridge.go | 宿主能力网关 `/plugin-bridge/v1/*`：token 鉴权、端点级权限校验、owner 隔离（owner 以安装态为准，不信任请求头）、会话列表与详情、LLM 代调用、模型清单、宿主信息 |
-| audit.go | 插件能力审计：授权 / 撤销 / 调用三类记录以 JSONL 追加写入数据目录，提供按插件倒序读取与调用计数 |
-| api.go | 宿主管理接口 `/api/plugins/*`：列表、三种安装入口（中心/地址/文件）、启停、设置、授权、静态资源、业务代理；另有 `/api/plugin-center/catalog` 目录拉取 |
+| audit.go | 插件能力审计：授予 / 撤销 / 调用三类记录以 JSONL 追加写入数据目录，提供按插件倒序读取与调用计数 |
+| api.go | 宿主管理接口 `/api/plugins/*`：列表、三种安装入口（中心/地址/文件）、启停、设置、权限、静态资源、业务代理；另有 `/api/plugin-center/catalog` 目录拉取 |
 | procattr_unix.go / procattr_windows.go | 跨平台进程组属性，保证终止时能带走子进程 |
 | plugin_test.go | 清单解析、安装卸载、路径穿越、侧车启动、网关鉴权与接口测试 |
 | sandbox_darwin_test.go | 沙箱边界专项测试：验证插件进程读不到宿主数据、写不了宿主目录、仅能读写自身工作区 |

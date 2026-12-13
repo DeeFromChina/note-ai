@@ -225,10 +225,10 @@ POST /api/plugins
 2. 读取 `plugin.json` 并 `Normalize`（schema / id / 权限白名单 / 版本下限）。
 3. 校验 owner 一致性、安装包摘要（`verifyArchiveDigest`）。
 4. 包内容落到 `plugins/<id>`（可整体替换），安装态写到 `workspaces/<id>/state.json`。
-5. 已有工作区时保留 `settings` / `granted_permissions` / `license`，只更新包。
+5. 已有工作区时保留 `settings` / `granted_permissions`，只更新包。
 
 设计要点：
-- **包与状态分离**：升级只替换包，用户设置、授权与数据都不丢。
+- **包与状态分离**：升级只替换包，用户设置、权限与数据都不丢。
 - **中心安装强制摘要**：中心不给 `download_sha256` 即拒绝安装，不做降级。
 - **来源可追溯**：`State.Source` + `State.Trust` 长期保留，前端对 `unverified` 常驻告警标签。
 
@@ -275,4 +275,4 @@ Supervisor.Start(id, owner)
 
 设计要点：**插件永远拿不到宿主数据目录的真实内容**，只能通过网关按 owner + 权限读取；跨 owner 的 `session_id` 一律 404，不暴露存在性。
 
-权限模型：白名单由 `supportedPermissions` 唯一维护，每个权限必须在网关有对应端点，**不允许「能勾选但无端点」的空权限**；安装时默认全部不授权，撤销后运行中的侧车下次请求即 403，无需重启。授权变更与能力调用由 `AuditLog` 追加写入 `plugin-audit.jsonl`。
+权限模型：白名单由 `supportedPermissions` 唯一维护，每个权限必须在网关有对应端点，**不允许「能勾选但无端点」的空权限**；安装时默认全部不授权，撤销后运行中的侧车下次请求即 403，无需重启。权限变更与能力调用由 `AuditLog` 追加写入 `plugin-audit.jsonl`。

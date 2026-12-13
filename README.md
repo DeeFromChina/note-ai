@@ -223,6 +223,14 @@ certutil -hashfile NoteAI-windows-amd64.zip SHA256    # Windows
 
 源码在 `go/` 目录，运行 `go/build.sh` 就会把各平台安装包输出到 `go/dist/`。仓库打上 tag 后，会由 GitHub Actions 自动打包并发到 Releases，不需要手工上传。
 
+## 插件开发
+
+Note AI 支持以「侧车 + 隔离视图」的方式接入第三方插件。完整开发知识空间在这里：
+
+**→ [插件开发者指南](docs/PLUGIN_DEVELOPER_GUIDE.md)**
+
+涵盖清单字段与默认值、打包规范、三种安装入口、侧车生命周期与环境变量、`panel` 视图的沙箱契约、宿主能力网关端点与权限、沙箱边界、调试排错对照表与验收清单。插件开发者按这份文档即可完成从零到上架的开发，不需要再翻源码。
+
 ## 关键事实速览
 
 | 项目 | 内容 |

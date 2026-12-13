@@ -19,7 +19,7 @@
 
 | 端点 | 方法 | 需要的权限 | 实际返回 |
 |---|---|---|---|
-| `/plugin-bridge/v1/context` | GET | 无（仅校验 token + 安装态） | 宿主版本、插件 ID、owner、语言、**已授权权限列表**、数据目录、插件设置、License 状态 |
+| `/plugin-bridge/v1/context` | GET | 无（仅校验 token + 安装态） | 宿主版本、插件 ID、owner、语言、**已授权权限列表**、数据目录、插件设置 |
 | `/plugin-bridge/v1/sessions` | GET | `sessions.read` | 当前 owner 的会话摘要列表 |
 | `/plugin-bridge/v1/sessions/{id}/{title\|messages\|topic}` | GET | `sessions.read` | 标题 / 消息尾部 / 归纳文档 |
 | `/plugin-bridge/v1/llm/complete` | POST | `llm.complete` | 用**宿主已配置的凭证**代插件完成一次 LLM 调用，只回文本 |
@@ -117,7 +117,7 @@
 | `sessions.read` | `/plugin-bridge/v1/sessions`、`/sessions/{id}/{title\|messages\|topic}` | 会话只读 |
 | `llm.complete` | `/plugin-bridge/v1/llm/complete` | 代理推理，凭证不出宿主，按插件计次 |
 | `llm.models` | `/plugin-bridge/v1/llm/models` | 只读模型清单 |
-| `host.info` | `/plugin-bridge/v1/host/info` | 版本、语言、License 等非业务信息 |
+| `host.info` | `/plugin-bridge/v1/host/info` | 版本、语言等非业务信息 |
 | ~~`sessions.write`~~ | 无 | **移除**（EX-09） |
 | ~~`files.read`~~ | 无 | **移除**（EX-17） |
 
@@ -176,7 +176,7 @@
 |---|---|---|
 | RQ-20261213-01 | 已实现 | `supportedPermissions` 仅含 `sessions.read`、`llm.complete`、`llm.models`、`host.info` 四项；`go test ./internal/plugin/ -run TestParseManifestRejectsRemovedEmptyPermissions` PASS；`grep -rn 'sessions\.write\|files\.read' go/internal go/cmd` 仅命中 `plugin_test.go` 的负向断言，实现代码 0 命中（`go/dist/` 为历史构建产物，不属源码） |
 | RQ-20261213-02 | 已实现 | `Bridge.handleLLMModels` 注册于 `Bridge.Register`；子用例「模型列表只返回模型名」PASS（返回 2 个模型名、无 base_url / api_key） |
-| RQ-20261213-03 | 已实现 | `Bridge.handleHostInfo` 只回 `host_version`、`locale`、`plugin_id`、`license_valid`；子用例「宿主信息不含敏感字段」PASS（断言响应不含数据目录路径与 `api_key`） |
+| RQ-20261213-03 | 已实现 | `Bridge.handleHostInfo` 只回 `host_version`、`locale`、`plugin_id`；子用例「宿主信息不含敏感字段」PASS（断言响应不含数据目录路径与 `api_key`） |
 | RQ-20261213-04 | 已实现 | `Bridge.requirePermission` 对 `sessions`、`llm.complete`、`llm.models`、`host.info` 逐个校验；子用例「未授予的权限端点一律 403」PASS |
 | RQ-20261213-05 | 已实现 | `AuditLog.Record` 以 JSONL 追加写 `plugin-audit.jsonl`，写失败仅返回不阻断；`API.recordPermissionChange` 按差集记 grant / revoke；`handleLLMComplete` 调用后记 call；`TestPermissionChangeWritesAudit` PASS（grant 1 条、revoke 1 条） |
 | RQ-20261213-06 | 已实现 | `API.handleAudit` 返回 `entries` 与 `calls`，插件不存在返回 404；`AuditLog.Counts` 一次扫描统计全部权限；`TestPermissionChangeWritesAudit` 内断言 `calls["llm.complete"] == 1`、缺失插件 404 均 PASS |

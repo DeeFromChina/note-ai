@@ -61,8 +61,6 @@ type pluginView struct {
 	Summary     string         `json:"summary"`
 	Author      Author         `json:"author"`
 	License     string         `json:"license"`
-	Pricing     Pricing        `json:"pricing"`
-	Activation  Activation     `json:"activation"`
 	Permissions []string       `json:"permissions"`
 	Granted     []string       `json:"granted_permissions"`
 	Views       []View         `json:"views"`
@@ -71,9 +69,6 @@ type pluginView struct {
 	Values      map[string]any `json:"values"`
 	Enabled     bool           `json:"enabled"`
 	Running     bool           `json:"running"`
-	Licensed    bool           `json:"licensed"`
-	ExpiresAt   string         `json:"expires_at,omitempty"`
-	TrialEnds   string         `json:"trial_ends_at,omitempty"`
 	LastError   string         `json:"last_error,omitempty"`
 	InstalledAt string         `json:"installed_at"`
 	// Source 是安装来源（插件中心下载地址、用户输入的 URL、上传文件名或本地路径）。
@@ -99,8 +94,6 @@ func buildPluginView(item Installed, running bool) pluginView {
 		Summary:     manifest.Summary,
 		Author:      manifest.Author,
 		License:     manifest.License,
-		Pricing:     manifest.Pricing,
-		Activation:  manifest.Activation,
 		Permissions: nonNil(manifest.Permissions),
 		Granted:     nonNil(item.State.GrantedPermissions),
 		Views:       nonNil(manifest.Contributes.Views),
@@ -109,9 +102,6 @@ func buildPluginView(item Installed, running bool) pluginView {
 		Values:      item.Settings(),
 		Enabled:     item.State.Enabled,
 		Running:     running,
-		Licensed:    item.State.License.Active(),
-		ExpiresAt:   item.State.License.ExpiresAt,
-		TrialEnds:   item.State.License.TrialEnds,
 		LastError:   item.State.LastError,
 		InstalledAt: item.State.InstalledAt,
 		Source:      item.State.Source,
@@ -328,7 +318,6 @@ type catalogEntry struct {
 	Version        string   `json:"version"`
 	Summary        string   `json:"summary"`
 	Author         Author   `json:"author"`
-	Pricing        Pricing  `json:"pricing"`
 	Permissions    []string `json:"permissions"`
 	DownloadURL    string   `json:"download_url"`
 	DownloadSHA256 string   `json:"download_sha256"`
@@ -463,8 +452,6 @@ func (a *API) handlePlugin(w http.ResponseWriter, r *http.Request) {
 		a.handleToggle(w, r, id, parts[1] == "enable")
 	case "settings":
 		a.handleSettings(w, r, id)
-	case "license":
-		a.handleLicense(w, r, id)
 	case "permissions":
 		a.handlePermissions(w, r, id)
 	case "audit":
@@ -499,7 +486,7 @@ func (a *API) handleProxy(w http.ResponseWriter, r *http.Request, id, target str
 		started, startErr := a.sup.Start(r.Context(), id, owner)
 		if startErr != nil {
 			status := http.StatusBadGateway
-			if errors.Is(startErr, ErrPluginDisabled) || errors.Is(startErr, ErrLicenseInvalid) {
+			if errors.Is(startErr, ErrPluginDisabled) {
 				status = http.StatusForbidden
 			}
 			writeBridgeError(w, status, startErr.Error())
@@ -580,7 +567,7 @@ func (a *API) handleLifecycle(w http.ResponseWriter, r *http.Request, id string,
 		owner := a.owner(r)
 		if _, err := a.sup.Start(r.Context(), id, owner); err != nil {
 			status := http.StatusBadRequest
-			if errors.Is(err, ErrPluginDisabled) || errors.Is(err, ErrLicenseInvalid) {
+			if errors.Is(err, ErrPluginDisabled) {
 				status = http.StatusForbidden
 			}
 			writeBridgeError(w, status, err.Error())
@@ -614,36 +601,6 @@ func (a *API) handleSettings(w http.ResponseWriter, r *http.Request, id string) 
 	if err != nil {
 		writeBridgeError(w, http.StatusNotFound, "plugin not installed")
 		return
-	}
-	_, running := a.sup.Get(id)
-	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(item, running)})
-}
-
-func (a *API) handleLicense(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodPost {
-		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	var payload struct {
-		Valid     bool   `json:"valid"`
-		SKU       string `json:"sku"`
-		ExpiresAt string `json:"expires_at"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-		writeBridgeError(w, http.StatusBadRequest, "invalid json body")
-		return
-	}
-	item, err := a.registry.SetLicense(id, License{
-		Valid:     payload.Valid,
-		SKU:       strings.TrimSpace(payload.SKU),
-		ExpiresAt: strings.TrimSpace(payload.ExpiresAt),
-	})
-	if err != nil {
-		writeBridgeError(w, http.StatusNotFound, "plugin not installed")
-		return
-	}
-	if !item.State.License.Active() {
-		a.sup.Stop(id)
 	}
 	_, running := a.sup.Get(id)
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(item, running)})

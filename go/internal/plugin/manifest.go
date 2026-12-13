@@ -19,14 +19,6 @@ const (
 
 	ProtocolHTTP = "http"
 
-	PricingFree         = "free"
-	PricingPaid         = "paid"
-	PricingSubscription = "subscription"
-	PricingOneTime      = "one_time"
-
-	ActivationLicense = "license"
-	ActivationNone    = "none"
-
 	MountSideNav = "side-nav"
 	MountPanel   = "panel"
 	MountCommand = "command"
@@ -57,19 +49,6 @@ var (
 type Author struct {
 	Name string `json:"name"`
 	URL  string `json:"url,omitempty"`
-}
-
-type Pricing struct {
-	Model     string `json:"model"`
-	Currency  string `json:"currency,omitempty"`
-	Amount    int    `json:"amount,omitempty"`
-	SKU       string `json:"sku,omitempty"`
-	TrialDays int    `json:"trial_days,omitempty"`
-}
-
-type Activation struct {
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
 }
 
 type Runtime struct {
@@ -121,8 +100,6 @@ type Manifest struct {
 	Kind           string      `json:"kind"`
 	MinHostVersion string      `json:"min_host_version"`
 	Permissions    []string    `json:"permissions"`
-	Pricing        Pricing     `json:"pricing"`
-	Activation     Activation  `json:"activation"`
 	Runtime        Runtime     `json:"runtime"`
 	Contributes    Contributes `json:"contributes"`
 }
@@ -196,16 +173,6 @@ func (m *Manifest) Normalize() error {
 	}
 	if m.Runtime.ManifestPath == "" {
 		m.Runtime.ManifestPath = "/manifest"
-	}
-	if m.Pricing.Model == "" {
-		m.Pricing.Model = PricingFree
-	}
-	if m.Activation.Type == "" {
-		if m.Pricing.Model == PricingFree {
-			m.Activation.Type = ActivationNone
-		} else {
-			m.Activation.Type = ActivationLicense
-		}
 	}
 
 	normalized := make([]string, 0, len(m.Permissions))

@@ -85,12 +85,6 @@ func TestParseManifestNormalizesDefaults(t *testing.T) {
 	if manifest.Runtime.HealthPath != "/healthz" {
 		t.Errorf("health path = %q", manifest.Runtime.HealthPath)
 	}
-	if manifest.Pricing.Model != PricingFree {
-		t.Errorf("pricing = %q, want %q", manifest.Pricing.Model, PricingFree)
-	}
-	if manifest.Activation.Type != ActivationNone {
-		t.Errorf("activation = %q, want %q", manifest.Activation.Type, ActivationNone)
-	}
 	if manifest.Contributes.Views[0].Mount != MountSideNav {
 		t.Errorf("mount = %q, want %q", manifest.Contributes.Views[0].Mount, MountSideNav)
 	}
@@ -240,15 +234,6 @@ func TestRegistryInstallListAndUninstall(t *testing.T) {
 	if _, err := registry.SetEnabled("note-ai.demo", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := registry.SetLicense("note-ai.demo", License{Valid: true, ExpiresAt: "2000-01-01T00:00:00Z"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := registry.Get("note-ai.demo"); err != nil {
-		t.Fatal(err)
-	}
-	if license, _ := registry.Get("note-ai.demo"); license.State.License.Active() {
-		t.Error("expired license should not be active")
-	}
 
 	if err := registry.Uninstall("note-ai.demo", false); err != nil {
 		t.Fatalf("uninstall: %v", err)
@@ -375,7 +360,6 @@ func TestRegistryMigratesLegacyStateAndData(t *testing.T) {
 		Enabled:            true,
 		GrantedPermissions: []string{"sessions.read"},
 		Settings:           map[string]any{"limit": 30},
-		License:            License{Valid: true},
 	}
 	if err := writeState(pluginRoot, legacyState); err != nil {
 		t.Fatal(err)
@@ -479,7 +463,6 @@ func TestSupervisorStartsSidecarAndBridgeServesSessions(t *testing.T) {
 		Enabled:            true,
 		GrantedPermissions: []string{"sessions.read", "llm.complete"},
 		Settings:           map[string]any{},
-		License:            License{Valid: true},
 	}
 	if err := writeState(pluginRoot, state); err != nil {
 		t.Fatal(err)
@@ -577,9 +560,6 @@ func TestSupervisorStartsSidecarAndBridgeServesSessions(t *testing.T) {
 		}
 		if payload.Owner != owner {
 			t.Errorf("owner = %q", payload.Owner)
-		}
-		if !payload.LicenseValid {
-			t.Error("license should be valid")
 		}
 	})
 
@@ -749,7 +729,6 @@ func TestBridgeServesModelsAndHostInfo(t *testing.T) {
 		Enabled:            true,
 		GrantedPermissions: []string{"llm.models", "host.info"},
 		Settings:           map[string]any{},
-		License:            License{Valid: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -927,7 +906,7 @@ func TestPermissionChangeWritesAudit(t *testing.T) {
 	}
 }
 
-func TestBridgeRejectsUnlicensedPlugin(t *testing.T) {
+func TestBridgeRejectsMissingCredentials(t *testing.T) {
 	dir := t.TempDir()
 	registry, err := NewRegistry(dir)
 	if err != nil {

@@ -60,7 +60,6 @@ type bridgeContext struct {
 	Permissions  []string       `json:"permissions"`
 	DataDir      string         `json:"data_dir"`
 	Settings     map[string]any `json:"settings"`
-	LicenseValid bool           `json:"license_valid"`
 }
 
 // authorize 校验插件身份并返回对应的安装态。
@@ -124,7 +123,6 @@ func (b *Bridge) handleContext(w http.ResponseWriter, r *http.Request) {
 		Permissions:  installed.State.GrantedPermissions,
 		DataDir:      installed.DataDir(),
 		Settings:     installed.Settings(),
-		LicenseValid: installed.State.License.Active(),
 	}
 	writeBridgeJSON(w, http.StatusOK, payload)
 }
@@ -303,13 +301,12 @@ func (b *Bridge) handleLLMModels(w http.ResponseWriter, r *http.Request) {
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
 
-// hostInfo 是允许外放的最小宿主信息集：只有版本、语言与授权状态，
+// hostInfo 是允许外放的最小宿主信息集：只有版本与语言，
 // 不含数据目录、用户身份与任何凭证。
 type hostInfo struct {
-	HostVersion  string `json:"host_version"`
-	Locale       string `json:"locale"`
-	PluginID     string `json:"plugin_id"`
-	LicenseValid bool   `json:"license_valid"`
+	HostVersion string `json:"host_version"`
+	Locale      string `json:"locale"`
+	PluginID    string `json:"plugin_id"`
 }
 
 func (b *Bridge) handleHostInfo(w http.ResponseWriter, r *http.Request) {
@@ -325,10 +322,9 @@ func (b *Bridge) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeBridgeJSON(w, http.StatusOK, hostInfo{
-		HostVersion:  b.deps.HostVersion,
-		Locale:       b.deps.Locale,
-		PluginID:     installed.Manifest.ID,
-		LicenseValid: installed.State.License.Active(),
+		HostVersion: b.deps.HostVersion,
+		Locale:      b.deps.Locale,
+		PluginID:    installed.Manifest.ID,
 	})
 }
 

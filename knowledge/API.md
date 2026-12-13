@@ -116,18 +116,18 @@
 | POST | /api/plugins?url=… | 用户输入插件地址安装（`trust=unverified`） | handleInstallFromURL |
 | POST | /api/plugins | multipart 上传插件包安装（`trust=unverified`） | handleInstallUpload |
 | GET | /api/plugin-center/catalog | 代理拉取插件中心目录 | handleCatalog |
-| * | /api/plugins/{id}/… | 插件详情、启停、设置、授权、卸载、静态资源与业务代理 | handlePlugin |
+| * | /api/plugins/{id}/… | 插件详情、启停、设置、卸载、静态资源与业务代理 | handlePlugin |
 
 插件侧车回调宿主能力的网关前缀为 `/plugin-bridge/v1`（`go/internal/plugin/bridge.go`）：
 
 | 方法 | 路径 | 说明 | 处理符号 |
 |---|---|---|---|
-| GET | /plugin-bridge/v1/context | 插件运行上下文（owner、权限、设置、授权状态） | handleContext |
+| GET | /plugin-bridge/v1/context | 插件运行上下文（owner、权限、设置） | handleContext |
 | GET | /plugin-bridge/v1/sessions | 会话列表（需 `sessions.read`） | handleSessions |
 | GET | /plugin-bridge/v1/sessions/{id}/… | 标题 / 消息 / 归纳文档（需 `sessions.read`） | handleSession |
 | POST | /plugin-bridge/v1/llm/complete | 代调用模型（需 `llm.complete`，密钥由宿主持有） | handleLLMComplete |
 | GET | /plugin-bridge/v1/llm/models | 可用模型清单（需 `llm.models`，只回模型名） | handleLLMModels |
-| GET | /plugin-bridge/v1/host/info | 宿主版本 / 语言 / 授权状态（需 `host.info`） | handleHostInfo |
+| GET | /plugin-bridge/v1/host/info | 宿主版本 / 语言 / 插件 ID（需 `host.info`） | handleHostInfo |
 
 网关鉴权：`X-Plugin-Token` + `X-Plugin-Id` 绑定校验；owner 一律取自安装态，请求头 `X-Note-AI-Owner` 仅用于一致性校验，不符直接拒绝。
 权限白名单由 `supportedPermissions` 唯一维护，**每个权限必须在网关有对应端点**，不允许「能勾选但无端点」的空权限。
@@ -136,7 +136,7 @@
 
 | 方法 | 路径 | 说明 | 处理符号 |
 |---|---|---|---|
-| GET | /api/plugins/{id}/audit | 该插件授权变更与能力调用记录、各权限调用次数 | handleAudit |
+| GET | /api/plugins/{id}/audit | 该插件权限变更与能力调用记录、各权限调用次数 | handleAudit |
 
 ## 5. DeepSeek 账号与同步
 

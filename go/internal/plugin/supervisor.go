@@ -41,7 +41,6 @@ const (
 var (
 	ErrPluginDisabled = errors.New("plugin is disabled")
 	ErrPluginNotReady = errors.New("plugin runtime is not ready")
-	ErrLicenseInvalid = errors.New("plugin license is invalid")
 )
 
 // Sidecar 描述一个正在运行的插件侧车进程。
@@ -161,9 +160,6 @@ func (s *Supervisor) Start(ctx context.Context, id, owner string) (*Sidecar, err
 	if err := installed.Manifest.CheckHostVersion(s.hostVersion); err != nil {
 		s.registry.MarkError(id, err.Error())
 		return nil, err
-	}
-	if installed.Manifest.Activation.Required && !installed.State.License.Active() {
-		return nil, ErrLicenseInvalid
 	}
 
 	entry := installed.Manifest.BinaryEntry(runtime.GOOS, runtime.GOARCH)
