@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"noteai/internal/dataformat"
+	"noteai/internal/deepseek"
 	"noteai/internal/model"
 	"noteai/internal/store"
 )
@@ -125,10 +126,12 @@ func main() {
 		exitf("初始化新格式存储失败: %v", err)
 	}
 
+	owner := resolveOwner(abs)
+
 	results := make([]migratedFile, 0, len(legacyFiles))
 	failed := make([]string, 0)
 	for _, file := range legacyFiles {
-		record, err := convertOne(sessionStore, file, *batchSize)
+		record, err := convertOne(sessionStore, file, *batchSize, owner)
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", filepath.Base(file), err))
 			fmt.Printf("  [失败] %s: %v\n", filepath.Base(file), err)
@@ -236,7 +239,18 @@ func listLegacyFiles(dataDir string) ([]string, error) {
 	return files, nil
 }
 
-func convertOne(sessionStore *store.SessionStore, file string, batchSize int) (migratedFile, error) {
+// resolveOwner 返回旧数据迁移后的归属账号（owner）。
+// 优先使用激活 DeepSeek 账号的稳定 Identity，其次退回账号 fingerprint；
+// 均不可得时返回空串，旧数据将落入 _local 目录。
+func resolveOwner(dataDir string) string {
+	credentials := deepseek.NewCredentialStore(dataDir)
+	if identity := strings.TrimSpace(credentials.ActiveIdentity()); identity != "" {
+		return identity
+	}
+	return credentials.ActiveKey()
+}
+
+func convertOne(sessionStore *store.SessionStore, file string, batchSize int, owner string) (migratedFile, error) {
 	fallbackID := strings.TrimSuffix(filepath.Base(file), ".json")
 
 	header, err := scanLegacyHeader(file, fallbackID)
@@ -249,10 +263,9 @@ func convertOne(sessionStore *store.SessionStore, file string, batchSize int) (m
 	}
 
 	title := strings.TrimSpace(header.Title)
-	owner := strings.TrimSpace(header.User)
+	owner = strings.TrimSpace(owner)
 	updatedAt := strings.TrimSpace(header.UpdatedAt)
-	ownerValue := owner
-	patch := store.MetaPatch{Title: &title, Owner: &ownerValue, UpdatedAt: &updatedAt}
+	patch := store.MetaPatch{Title: &title, Owner: &owner, UpdatedAt: &updatedAt}
 	if header.Pinned != nil {
 		pinned := *header.Pinned
 		patch.Pinned = &pinned
@@ -309,7 +322,7 @@ func convertOne(sessionStore *store.SessionStore, file string, batchSize int) (m
 		}
 	}
 
-	digest, err := verifyOne(sessionStore, file, valid, header, count)
+	digest, err := verifyOne(sessionStore, file, valid, owner, header, count)
 	if err != nil {
 		return migratedFile{}, err
 	}
@@ -325,7 +338,7 @@ func convertOne(sessionStore *store.SessionStore, file string, batchSize int) (m
 	}, nil
 }
 
-func verifyOne(sessionStore *store.SessionStore, file, sessionID string, header legacyHeader, wantCount int) (string, error) {
+func verifyOne(sessionStore *store.SessionStore, file, sessionID, owner string, header legacyHeader, wantCount int) (string, error) {
 	meta, ok := sessionStore.Meta(sessionID)
 	if !ok {
 		return "", fmt.Errorf("校验失败: 新格式中找不到会话 %s", sessionID)
@@ -341,7 +354,7 @@ func verifyOne(sessionStore *store.SessionStore, file, sessionID string, header 
 	if strings.TrimSpace(meta.Title) != wantTitle {
 		return "", fmt.Errorf("校验失败: 标题 %q != %q", meta.Title, wantTitle)
 	}
-	wantOwner := strings.TrimSpace(header.User)
+	wantOwner := strings.TrimSpace(owner)
 	if strings.TrimSpace(meta.Owner) != wantOwner {
 		return "", fmt.Errorf("校验失败: 归属 %q != %q", meta.Owner, wantOwner)
 	}

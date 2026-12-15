@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"noteai/internal/auth"
 	"noteai/internal/chat"
 	"noteai/internal/config"
 	"noteai/internal/deepseek"
@@ -20,8 +19,6 @@ import (
 	"noteai/internal/update"
 	"noteai/internal/version"
 )
-
-const LocalOwner = "local"
 
 const (
 	DefaultLLMBaseURL = "https://api.openai.com/v1"
@@ -34,7 +31,6 @@ type Server struct {
 	settings        config.Settings
 	sessionStore    *store.SessionStore
 	topicStore      *store.TopicStore
-	authStore       *auth.Store
 	credentialStore *deepseek.CredentialStore
 	linkStore       *deepseek.LinkStore
 	chatService     *chat.Service
@@ -70,10 +66,6 @@ func NewServer(settings config.Settings) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	authStore, err := auth.NewStore(settings.DataDir)
-	if err != nil {
-		return nil, err
-	}
 	notifyStore, err := store.NewNotifyStore(settings.DataDir)
 	if err != nil {
 		return nil, err
@@ -82,7 +74,6 @@ func NewServer(settings config.Settings) (*Server, error) {
 		settings:        settings,
 		sessionStore:    sessions,
 		topicStore:      topics,
-		authStore:       authStore,
 		credentialStore: deepseek.NewCredentialStore(settings.DataDir),
 		linkStore:       deepseek.NewLinkStore(settings.DataDir),
 		updateChecker:   update.NewChecker(),
@@ -251,7 +242,7 @@ func (s *Server) sessionManager() *deepseek.SessionManager {
 }
 
 func (s *Server) Handler() http.Handler {
-	return withLocalCORS(s.requireLogin(s.mux))
+	return withLocalCORS(s.requireDeepSeek(s.mux))
 }
 
 func withLocalCORS(next http.Handler) http.Handler {
@@ -290,22 +281,22 @@ func isLocalOrigin(origin string) bool {
 }
 
 var apiPublicPaths = map[string]bool{
-	"/api/health":        true,
-	"/api/auth/me":       true,
-	"/api/auth/register": true,
-	"/api/auth/login":    true,
-	"/api/auth/logout":   true,
-	"/api/version":       true,
+	"/api/health":               true,
+	"/api/version":              true,
+	"/api/deepseek/login":       true,
+	"/api/deepseek/credentials": true,
+	"/api/deepseek/accounts":    true,
+	"/api/deepseek/verify":      true,
 }
 
-func (s *Server) requireLogin(next http.Handler) http.Handler {
+func (s *Server) requireDeepSeek(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") || s.isPublicPath(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.currentUser(r) == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先登录"})
+		if s.currentOwner() == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先绑定 DeepSeek 账号"})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -314,6 +305,10 @@ func (s *Server) requireLogin(next http.Handler) http.Handler {
 
 func (s *Server) isPublicPath(r *http.Request) bool {
 	if apiPublicPaths[r.URL.Path] {
+		return true
+	}
+	// DeepSeek 登录状态查询（/api/deepseek/login/{jobID}）属于登录流程，未绑定前也可访问。
+	if strings.HasPrefix(r.URL.Path, "/api/deepseek/login/") {
 		return true
 	}
 	return r.Method == http.MethodPost && r.URL.Path == "/api/v1/responses"
@@ -346,10 +341,6 @@ func (s *Server) buildMux() *http.ServeMux {
 		// app 字段让重复启动的进程能确认对端确实是 note-ai，而不是别的服务占了同一端口。
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "note-ai"})
 	})
-	mux.HandleFunc("/api/auth/me", s.handleAuthMe)
-	mux.HandleFunc("/api/auth/register", s.handleRegister)
-	mux.HandleFunc("/api/auth/login", s.handleLogin)
-	mux.HandleFunc("/api/auth/logout", s.handleLogout)
 	mux.HandleFunc("/api/version", s.handleVersion)
 	mux.HandleFunc("/api/sessions", s.handleSessions)
 	mux.HandleFunc("/api/deepseek/credentials", s.handleDeepseekCredentials)
@@ -395,27 +386,25 @@ func (s *Server) handleDeepseekLoginJob(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) currentUser(r *http.Request) string {
-	cookies := auth.ParseCookieHeader(r.Header.Get("Cookie"))
-	token := cookies[auth.TokenCookieName]
-	if username, ok := s.authStore.ResolveToken(token); ok {
-		return username
-	}
-	if s.settings.SingleUser {
-		return LocalOwner
-	}
-	return ""
+	return s.currentOwner()
 }
 
-func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
-		return
+// currentOwner 返回当前激活第三方账号的数据隔离标识（owner）。
+// 优先使用 profile 探测到的稳定身份 Identity，探测不到时退回账号 fingerprint。
+func (s *Server) currentOwner() string {
+	key := s.credentialStore.ActiveKey()
+	if key == "" {
+		return ""
 	}
-	user := s.currentUser(r)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user":        user,
-		"single_user": s.settings.SingleUser,
-	})
+	if identity := s.credentialStore.ActiveIdentity(); identity != "" {
+		return identity
+	}
+	return key
+}
+
+// DefaultOwner 返回无请求上下文时的当前 owner，供启动期插件预热使用。
+func (s *Server) DefaultOwner() string {
+	return s.currentOwner()
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {

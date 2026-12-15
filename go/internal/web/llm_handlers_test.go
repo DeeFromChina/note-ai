@@ -46,12 +46,8 @@ func TestLLMConfigSaveAndApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
-	_, _, cookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"tester","password":"secret123"}`, "")
-	if len(cookies) == 0 {
-		t.Fatal("expected session cookie after register")
-	}
-	cookie := cookies[0]
+	activateTestAccount(t, server, "tester")
+	cookie := ""
 
 	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/llm/config",
 		`{"api_key":"sk-test","base_url":"https://example.test/v1","model":"test-model"}`)
@@ -151,12 +147,8 @@ func TestLLMConfigPersistsTuning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
-	_, _, cookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"tester","password":"secret123"}`, "")
-	if len(cookies) == 0 {
-		t.Fatal("expected session cookie after register")
-	}
-	cookie := cookies[0]
+	activateTestAccount(t, server, "tester")
+	cookie := ""
 
 	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/llm/config",
 		`{"api_key":"sk-test","base_url":"https://example.test/v1","model":"test-model","timeout_seconds":20,"max_tokens":900}`)

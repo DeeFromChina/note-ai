@@ -2,7 +2,7 @@ async function boot() {
   initPluginSystem();
   bindEvents();
   loadChatToggles();
-  await resolveSession();
+  enterApp();
 }
 
 const CHAT_TOGGLE_KEYS = {
@@ -51,31 +51,17 @@ function loadChatToggles() {
   applyChatToggle("search");
 }
 
-async function resolveSession() {
-  try {
-    const response = await fetch("/api/auth/me");
-    const payload = await response.json();
-    state.singleUser = Boolean(payload.single_user);
-    if (payload.user) {
-      enterApp(payload.user);
-      return;
-    }
-  } catch (error) {
-    // network hiccup: fall back to the auth screen
-  }
-  showAuth();
-}
-
 function switchView(view) {
   state.view = view;
   elements.workspace.hidden = view !== "talk";
+  // 插件视图挂在 .main-stack 里与 .main-column 同级，进入插件视图时
+  // 必须把整列一起收起，否则残留的对话列会与插件视图横向挤占宽度。
+  const mainColumn = document.querySelector(".main-column");
+  if (mainColumn) mainColumn.hidden = view !== "talk";
   renderSessions();
 }
 
-function enterApp(user) {
-  state.user = user;
-  elements.headerLogoutButton.hidden = state.singleUser;
-  elements.authShell.hidden = true;
+function enterApp() {
   elements.appShell.hidden = false;
   createFreshSession();
   refreshSessions();
@@ -102,40 +88,6 @@ async function checkForUpdates() {
   }
 }
 
-function showAuth() {
-  state.user = null;
-  state.sessions = [];
-  state.currentSessionId = null;
-  state.autoSyncStarted = false;
-  elements.updatePill.hidden = true;
-  elements.appShell.hidden = true;
-  elements.authShell.hidden = false;
-  elements.authPassword.value = "";
-  elements.authPasswordConfirm.value = "";
-  setAuthMode(state.authMode || "login");
-}
-
-function setAuthMode(mode) {
-  state.authMode = mode;
-  const isLogin = mode === "login";
-  elements.authTabLogin.classList.toggle("active", isLogin);
-  elements.authTabRegister.classList.toggle("active", !isLogin);
-  elements.authSubmit.textContent = isLogin ? "登录" : "注册";
-  elements.authPassword.setAttribute("autocomplete", isLogin ? "current-password" : "new-password");
-  elements.authConfirmField.hidden = isLogin;
-  elements.authPasswordConfirm.value = "";
-  setPasswordVisible(elements.authPassword, elements.authPasswordToggle, false);
-  setPasswordVisible(elements.authPasswordConfirm, elements.authPasswordConfirmToggle, false);
-  elements.authError.textContent = "";
-}
-
-function setPasswordVisible(input, button, visible) {
-  input.type = visible ? "text" : "password";
-  button.textContent = visible ? "隐藏" : "显示";
-  button.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
-  button.setAttribute("title", visible ? "隐藏密码" : "显示密码");
-}
-
 function toast(text) {
   if (!elements.toast) return;
   elements.toast.textContent = text;
@@ -160,20 +112,6 @@ function closeConfirmModal() {
 }
 
 function bindEvents() {
-  elements.authForm.addEventListener("submit", onAuthSubmit);
-  elements.authTabLogin.addEventListener("click", () => setAuthMode("login"));
-  elements.authTabRegister.addEventListener("click", () => setAuthMode("register"));
-  elements.authPasswordToggle.addEventListener("click", () => {
-    setPasswordVisible(elements.authPassword, elements.authPasswordToggle, elements.authPassword.type === "password");
-  });
-  elements.authPasswordConfirmToggle.addEventListener("click", () => {
-    setPasswordVisible(
-      elements.authPasswordConfirm,
-      elements.authPasswordConfirmToggle,
-      elements.authPasswordConfirm.type === "password",
-    );
-  });
-  elements.headerLogoutButton.addEventListener("click", logout);
   elements.composerForm.addEventListener("submit", onSubmit);
   elements.composerSources.addEventListener("click", composerHandleClick);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
@@ -198,7 +136,10 @@ function bindEvents() {
       }
     }
   });
-  window.addEventListener("scroll", () => {
+  window.addEventListener("scroll", (event) => {
+    // 菜单锚点位于左侧栏 session-list 内，只有侧栏滚动才会让菜单错位；
+    // 中间聊天区在流式输出时会持续自动滚动，不应触发关闭菜单。
+    if (!(event.target instanceof Element) || !elements.sessionList.contains(event.target)) return;
     closeSessionMenu();
     closeAccountMenu();
   }, true);
@@ -221,53 +162,11 @@ function bindEvents() {
   });
 }
 
-async function onAuthSubmit(event) {
-  event.preventDefault();
-  const username = elements.authUsername.value.trim();
-  const password = elements.authPassword.value;
-  if (!username || !password) {
-    elements.authError.textContent = "请填写用户名和密码";
-    return;
-  }
-  if (state.authMode === "register" && password !== elements.authPasswordConfirm.value) {
-    elements.authError.textContent = "两次输入的密码不一致";
-    return;
-  }
-
-  elements.authSubmit.disabled = true;
-  elements.authError.textContent = "";
-  try {
-    const response = await fetch(`/api/auth/${state.authMode}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "操作失败");
-    elements.authPassword.value = "";
-    elements.authPasswordConfirm.value = "";
-    enterApp(payload.user);
-  } catch (error) {
-    elements.authError.textContent = error.message || "操作失败";
-  } finally {
-    elements.authSubmit.disabled = false;
-  }
-}
-
-async function logout() {
-  try {
-    await fetch("/api/auth/logout", { method: "POST" });
-  } catch (error) {
-    // clearing local state is enough even if the request fails
-  }
-  showAuth();
-}
-
 async function apiFetch(url, options = {}) {
   const response = await fetch(url, options);
   if (response.status === 401) {
-    showAuth();
-    throw new Error("登录已过期，请重新登录");
+    promptDeepseekRebind("请先绑定 DeepSeek 账号");
+    throw new Error("请先绑定 DeepSeek 账号");
   }
   return response;
 }

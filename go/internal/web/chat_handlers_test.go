@@ -45,7 +45,7 @@ func (s stubStreamingAnswerer) AskStream(localSessionID, question string, histor
 
 func TestChatEndpointRejectsEmptyMessage(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat", `{"session_id":"session-1"}`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d", status)
@@ -61,7 +61,7 @@ func TestChatEndpointRequiresLogin(t *testing.T) {
 	if status != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", status)
 	}
-	if payload["error"] != "请先登录" {
+	if payload["error"] != "请先绑定 DeepSeek 账号" {
 		t.Fatalf("unexpected error: %v", payload["error"])
 	}
 }
@@ -79,7 +79,7 @@ func TestChatEndpointRejectsGet(t *testing.T) {
 
 func TestChatEndpointReturnsContract(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat",
 		`{"session_id":"session-http","message":"商品的供需关系怎么看"}`)
 	if status != http.StatusOK {
@@ -118,7 +118,7 @@ func TestChatEndpointReturnsContract(t *testing.T) {
 
 func TestChatEndpointStreamsSSE(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	server.chatAnswerer = stubStreamingAnswerer{
 		reply:  "第一段第二段",
 		chunks: []string{"第一段", "第二段"},
@@ -191,7 +191,7 @@ func TestChatEndpointStreamsSSE(t *testing.T) {
 
 func TestChatEndpointStreamsThinkingEvents(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	server.chatAnswerer = stubStreamingAnswerer{
 		reply:    "第一段第二段",
 		chunks:   []string{"第一段", "第二段"},
@@ -243,7 +243,7 @@ func (s stubAuthErrorAnswerer) AskStream(localSessionID, question string, histor
 
 func TestChatEndpointStreamsAuthErrorWithRebindCode(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	server.chatAnswerer = stubAuthErrorAnswerer{
 		err: &deepseek.WebError{Message: "DeepSeek 授权已过期，请重新绑定账号", Status: http.StatusUnauthorized},
 	}
@@ -276,7 +276,7 @@ func TestChatEndpointStreamsAuthErrorWithRebindCode(t *testing.T) {
 
 func TestChatEndpointReturnsAuthErrorWithRebindCode(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	server.chatAnswerer = stubAuthErrorAnswerer{
 		err: &deepseek.WebError{Message: "DeepSeek 授权已过期，请重新绑定账号", Status: http.StatusUnauthorized},
 	}
@@ -333,7 +333,7 @@ func parseSSEEvents(t *testing.T, raw string) []sseEvent {
 
 func TestChatEndpointGeneratesSessionIDWhenMissing(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat", `{"message":"随便聊聊"}`)
 	if status != http.StatusOK {
 		t.Fatalf("expected 200, got %d (%v)", status, payload["error"])
@@ -346,7 +346,7 @@ func TestChatEndpointGeneratesSessionIDWhenMissing(t *testing.T) {
 
 func TestChatEndpointWithoutDeepSeekCredentialsFails(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	server.chatAnswerer = nil
 
 	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat",

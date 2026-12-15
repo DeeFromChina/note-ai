@@ -14,7 +14,6 @@ type Settings struct {
 	TimeoutSeconds int
 	MaxTokens      int
 	DataDir        string
-	SingleUser     bool
 	// PluginCenterURL 是插件中心地址（如 https://plugins.example.com）。
 	// 为空时宿主只支持本地包与用户手填地址安装。
 	PluginCenterURL string
@@ -83,22 +82,7 @@ func FromEnv(projectRoot string) Settings {
 		TimeoutSeconds:     timeout,
 		MaxTokens:          maxTokens,
 		DataDir:            dataDirValue,
-		SingleUser:         envFlag("NOTE_AI_SINGLE_USER", false),
 		PluginCenterURL:    strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_URL")),
 		PluginCenterPubKey: strings.TrimSpace(os.Getenv("NOTE_AI_PLUGIN_CENTER_PUBKEY")),
 	}
-}
-
-func envFlag(name string, fallback bool) bool {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return fallback
-	}
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	}
-	return fallback
 }

@@ -8,6 +8,8 @@ const CHAT_MAIN_MIN_WIDTH = 575;
 const PANEL_ACCENT = "#4d6bfe";
 // 插件中心（宿主内置固定页签）的常量、页签规则与页面生成在 plugins-center.js。
 
+// pluginViewsForPanel 只列「安装后自动开页签」的视图，即清单声明 mount 为 panel 的那些。
+// 它不等于「能开页签」：承载位置由 pluginViewsOpenableInPanel 决定，与 mount 无关。
 function pluginViewsForPanel() {
   const enabled = enabledPluginIds();
   const items = [];
@@ -15,6 +17,24 @@ function pluginViewsForPanel() {
     if (!enabled.has(plugin.id)) continue;
     for (const view of plugin.views || []) {
       if ((view.mount || "side-nav") !== "panel") continue;
+      const wrapped = Object.assign({ pluginId: plugin.id }, view);
+      if (!viewRequirementsMet(wrapped)) continue;
+      items.push({ pluginId: plugin.id, plugin, view });
+    }
+  }
+  return items;
+}
+
+// pluginViewsOpenableInPanel 是「右侧伪浏览器能承载哪些视图」的唯一判定：
+// 只要清单里有前端入口 entry 且权限满足，就能开一个页签，与 mount 取值无关。
+// 伪浏览器只关心「有没有页面」，不关心页面在清单里被归为哪一类挂载点。
+function pluginViewsOpenableInPanel() {
+  const enabled = enabledPluginIds();
+  const items = [];
+  for (const plugin of pluginRuntime.installed) {
+    if (!enabled.has(plugin.id)) continue;
+    for (const view of plugin.views || []) {
+      if (!view.entry) continue;
       const wrapped = Object.assign({ pluginId: plugin.id }, view);
       if (!viewRequirementsMet(wrapped)) continue;
       items.push({ pluginId: plugin.id, plugin, view });
@@ -45,7 +65,7 @@ function openPanelTab(pluginId, viewId, options = {}) {
     activatePanelCenter(options);
     return;
   }
-  const entry = pluginViewsForPanel().find(
+  const entry = pluginViewsOpenableInPanel().find(
     (item) => item.pluginId === pluginId && (!viewId || item.view.id === viewId)
   );
   if (!entry) return;
@@ -228,7 +248,9 @@ function panelBridgeScript(plugin, view) {
     openSession: function (id) { notify("open-session", { sessionId: String(id || "") }); },
     openView: function (id) { notify("open-view", { viewId: String(id || "") }); },
     register: function (plugin) {
-      var root = document.getElementById("note-ai-panel-root");
+      // 插件渲染到内层 stage：@scope 的作用域根自身不被规则命中，
+      // 若直接渲染到 #note-ai-panel-root，插件给容器加的 .np-plugin-root 会全部失效。
+      var root = document.getElementById("note-ai-plugin-stage") || document.getElementById("note-ai-panel-root");
       if (!root || !plugin) return;
       var views = plugin.views || [];
       var target = null;
@@ -249,6 +271,21 @@ function panelBridgeScript(plugin, view) {
     }
   };
   window.NoteAI = { host: host };
+
+  // 插件脚本可以在运行时往 head 追加 <style> / <link>，插入位置在宿主样式表之后，
+  // 同特异度同 !important 时按「后来者胜」反而压住宿主。这里把宿主样式表钉在 head 末尾，
+  // 让宿主在级联顺序上始终最后结算；同时用 html:root body 这类更高特异度的选择器兜底，
+  // 即使插件在守卫触发前抢先插入，宿主容器的布局与可见性也不会被改写。
+  var hostSheet = document.getElementById("note-ai-host-base");
+  if (hostSheet) {
+    var keepLast = function () {
+      var head = document.head;
+      if (!head || !hostSheet.parentNode) return;
+      if (head.lastElementChild !== hostSheet) head.appendChild(hostSheet);
+    };
+    keepLast();
+    new MutationObserver(keepLast).observe(document.head, { childList: true });
+  }
 })();
 <\/script>`;
 }
@@ -256,50 +293,39 @@ function panelBridgeScript(plugin, view) {
 // panelPageShell 生成隔离 iframe 的完整页面：插件自己的样式与入口脚本在此执行。
 // 插件资源由宿主带登录态预取后内联，而不是让 iframe 直接请求：
 // sandbox="allow-scripts" 的 iframe 是 opaque origin，SameSite=Lax 的登录 Cookie
-// 不会随它的子资源请求发送，直接 <link>/<script src> 会被 requireLogin 拦成 401。
+// 不会随它的子资源请求发送，直接 <link>/<script src> 会被 requireDeepSeek 拦成 401。
 function panelPageShell(plugin, view, bundle) {
-  const name = escapeHtml(plugin.name || plugin.id);
-  const idText = escapeHtml(plugin.id);
-  const viewTitle = escapeHtml(view.title || view.id);
-  const mark = escapeHtml(String(plugin.name || plugin.id).slice(0, 1));
-  const granted = (plugin.granted_permissions || [])
-    .map((permission) => `<span class="tag tag-accent">${escapeHtml(permission)}</span>`)
-    .join("");
   const styles = (bundle.styles || [])
     .join("\n")
-    .replace(/<\/style/gi, "<\\/style");
+    .replace(/<\/style/gi, "<\\/style")
+    .replace(/@charset[^;]*;/gi, "");
   const entry = (bundle.entry || "").replace(/<\/script/gi, "<\\/script");
+  // 插件样式优先限制在插件自己的根容器内：@scope 生效时，插件写 body / html / * / :root
+  // 都不会命中宿主容器（:root 不在作用域子树内，html / body 也不是 #note-ai-panel-root 的后代）。
+  // 不支持 @scope 的浏览器退化为普通样式表，此时由宿主样式表的 html:root body 兜底。
+  const scopedStyles =
+    typeof CSSScopeRule !== "undefined"
+      ? `@scope (#note-ai-panel-root) {\n${styles}\n}`
+      : styles;
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <style>
-:root{--accent:${PANEL_ACCENT};--text:#1f2229;--muted:#8a9099;--line:#e6e8eb;--soft:#f7f8fa}
 *{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:#fff;font-size:13px;-webkit-font-smoothing:antialiased}
-header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
-.mark{width:26px;height:26px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:600;font-size:13px}
-header h2{margin:0;font-size:14px;font-weight:600}
-header .sub{font-size:11.5px;color:var(--muted)}
-header .grow{flex:1}
-.tag{font-size:10.5px;padding:1px 7px;border-radius:999px;white-space:nowrap;border:1px solid rgba(77,107,254,.2);color:var(--accent);background:#f2f4ff}
-main{padding:16px 18px 24px;display:grid;gap:18px}
-footer{padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);line-height:1.8}
+html,body{height:100%}
+#note-ai-panel-root{height:100%;display:flex;flex-direction:column;min-height:0;margin:0;padding:0}
+#note-ai-plugin-stage{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;padding:0}
 </style>
-<style>${styles}</style>
+<style>${scopedStyles}</style>
+<style id="note-ai-host-base">
+:root{--accent:${PANEL_ACCENT}!important;--text:#1f2229!important;--muted:#8a9099!important;--line:#e6e8eb!important;--soft:#f7f8fa!important}
+html:root{display:block!important;visibility:visible!important;margin:0!important;padding:0!important}
+html:root body{display:block!important;visibility:visible!important;margin:0!important;padding:0!important;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif!important;color:var(--text)!important;background:#fff!important;font-size:13px!important;-webkit-font-smoothing:antialiased!important}
+html:root #note-ai-panel-root{display:flex!important;visibility:visible!important;flex-direction:column!important;height:100%!important;min-height:0!important;margin:0!important;padding:0!important}
+html:root #note-ai-plugin-stage{display:flex!important;visibility:visible!important;flex-direction:column!important;flex:1 1 auto!important;min-height:0!important;margin:0!important;padding:0!important}
+</style>
 </head>
 <body>
-<header>
-  <div class="mark">${mark}</div>
-  <div>
-    <h2>${viewTitle}</h2>
-    <div class="sub">${name} · ${idText} · 独立 iframe 运行</div>
-  </div>
-  <div class="grow"></div>
-  ${granted}
-</header>
-<main id="note-ai-panel-root"></main>
-<footer>
-  本页面运行在 <code>sandbox="allow-scripts"</code> 的隔离 iframe 中：可以渲染与执行自身脚本，但没有宿主同源权限，读不到左侧会话列表、宿主 DOM 与本地凭据。数据只能通过 <code>NoteAI.host.api.fetch</code> 按权限获取。
-</footer>
+<main id="note-ai-panel-root"><div id="note-ai-plugin-stage"></div></main>
 ${panelBridgeScript(plugin, view)}
 <script>${entry}</script>
 </body></html>`;
@@ -336,18 +362,90 @@ p{margin:0;color:#8a9099}
 <body><h2>${title} 无法加载</h2><p>${text}</p></body></html>`;
 }
 
+// setPanelFrameContent 是 iframe 内容的唯一写入点。
+// 直接连续给同一个 iframe 赋两次 srcdoc 时，浏览器可能在前一份文档还没开始加载前
+// 就丢弃后一次赋值，结果是「srcdoc 属性已是新内容，画面却停在上一次」。
+// 因此这里只排队，等上一份文档 load 之后再写最新的一份。
+function setPanelFrameContent(html) {
+  const frame = elements.browserFrame;
+  if (!frame) return;
+  // 内容与上一份已写入（或正在写入）的一致时直接跳过，避免无意义的重复赋值；
+  // 同时丢弃排队中的旧内容，防止「A 正在写、B 已排队、又请求 A」时 B 覆盖 A。
+  if (html === pluginRuntime.panelFrameHtml) {
+    pluginRuntime.panelPendingSrcdoc = null;
+    return;
+  }
+  pluginRuntime.panelPendingSrcdoc = html;
+  flushPanelFrameContent();
+}
+
+function flushPanelFrameContent() {
+  const frame = elements.browserFrame;
+  if (!frame || pluginRuntime.panelFrameWriting) return;
+  if (pluginRuntime.panelPendingSrcdoc == null) return;
+  const html = pluginRuntime.panelPendingSrcdoc;
+  pluginRuntime.panelPendingSrcdoc = null;
+  pluginRuntime.panelFrameWriting = true;
+  pluginRuntime.panelFrameHtml = html;
+  frame.srcdoc = html;
+  // 兜底：load 事件在个别情况下不触发（例如内容被立即替换），超时后解除占用继续补写。
+  clearTimeout(pluginRuntime.panelFrameTimer);
+  pluginRuntime.panelFrameTimer = setTimeout(() => {
+    pluginRuntime.panelFrameWriting = false;
+    flushPanelFrameContent();
+  }, 400);
+}
+
+function onPanelFrameLoaded() {
+  clearTimeout(pluginRuntime.panelFrameTimer);
+  pluginRuntime.panelFrameWriting = false;
+  flushPanelFrameContent();
+}
+
+function clearPanelFrameContent() {
+  const frame = elements.browserFrame;
+  pluginRuntime.panelPendingSrcdoc = null;
+  pluginRuntime.panelFrameHtml = null;
+  clearTimeout(pluginRuntime.panelFrameTimer);
+  pluginRuntime.panelFrameWriting = false;
+  if (frame && frame.hasAttribute("srcdoc")) frame.removeAttribute("srcdoc");
+}
+
+// panelCenterLoadingShell 在插件列表尚未取回时先占位，
+// 避免用户看到「已安装插件 0」这种与事实不符的空态。
+function panelCenterLoadingShell() {
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+body{margin:0;padding:28px 22px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#1f2229;font-size:13px;line-height:1.7}
+h2{margin:0 0 8px;font-size:14px}
+p{margin:0;color:#8a9099}
+</style></head>
+<body><h2>插件中心</h2><p>正在加载已安装插件…</p></body></html>`;
+}
+
 function renderPanelFrame(force = false) {
   const frame = elements.browserFrame;
   if (!frame) return;
   const tab = activePanelTab();
   if (!tab) {
     pluginRuntime.panelRenderedKey = null;
-    if (frame.hasAttribute("srcdoc")) frame.removeAttribute("srcdoc");
+    clearPanelFrameContent();
     if (elements.browserAddress) elements.browserAddress.textContent = "plugin://";
     return;
   }
   // 插件中心是宿主内置页：不走插件资源加载流程，内容由宿主直接生成。
   if (tab.pluginId === PANEL_CENTER_PLUGIN_ID) {
+    // 插件列表还没取回时先给占位页：此时算出的签名是空态，
+    // 若照常渲染会先画一次「已安装插件 0」，再画一次真实内容。
+    if (!pluginRuntime.pluginsLoaded) {
+      pluginRuntime.panelRenderedKey = null;
+      if (elements.browserAddress) {
+        elements.browserAddress.textContent = `plugin://${PANEL_CENTER_PLUGIN_ID}/${PANEL_CENTER_VIEW_ID}`;
+      }
+      setPanelFrameContent(panelCenterLoadingShell());
+      return;
+    }
     const signature = panelCenterSignatureOf();
     if (!force && pluginRuntime.panelRenderedKey === tab.id && panelCenterSignature === signature) {
       return;
@@ -358,7 +456,7 @@ function renderPanelFrame(force = false) {
     if (elements.browserAddress) {
       elements.browserAddress.textContent = `plugin://${PANEL_CENTER_PLUGIN_ID}/${PANEL_CENTER_VIEW_ID}`;
     }
-    frame.srcdoc = panelCenterShell();
+    setPanelFrameContent(panelCenterShell());
     return;
   }
   if (!force && pluginRuntime.panelRenderedKey === tab.id) return;
@@ -366,7 +464,7 @@ function renderPanelFrame(force = false) {
   const view = plugin && (plugin.views || []).find((item) => item.id === tab.viewId);
   if (!plugin || !view) {
     pluginRuntime.panelRenderedKey = null;
-    if (frame.hasAttribute("srcdoc")) frame.removeAttribute("srcdoc");
+    clearPanelFrameContent();
     if (elements.browserAddress) elements.browserAddress.textContent = "plugin://";
     return;
   }
@@ -378,11 +476,11 @@ function renderPanelFrame(force = false) {
   loadPanelBundle(plugin, view, force)
     .then((bundle) => {
       if (token !== pluginRuntime.panelRenderToken) return;
-      frame.srcdoc = panelPageShell(plugin, view, bundle);
+      setPanelFrameContent(panelPageShell(plugin, view, bundle));
     })
     .catch((error) => {
       if (token !== pluginRuntime.panelRenderToken) return;
-      frame.srcdoc = panelErrorShell(plugin, view, (error && error.message) || "");
+      setPanelFrameContent(panelErrorShell(plugin, view, (error && error.message) || ""));
     });
 }
 
@@ -398,7 +496,9 @@ function syncPluginPanel() {
   browser.hidden = false;
   ensurePinnedPanelTab();
   const available = pluginViewsForPanel();
-  const validIds = new Set(available.map((item) => panelTabId(item.pluginId, item.view.id)));
+  const validIds = new Set(
+    pluginViewsOpenableInPanel().map((item) => panelTabId(item.pluginId, item.view.id))
+  );
   state.panelTabs = state.panelTabs.filter((tab) => tab.pinned || validIds.has(tab.id));
   ensurePinnedPanelTab();
   // 新出现的 panel 视图自动开一次页签：面板除插件中心外没有其他入口，
@@ -507,21 +607,17 @@ function handlePanelMessage(event) {
       break;
     }
     case "open-view": {
-      // 插件中心里点「打开」时，视图可能是 panel 也可能挂在 side-nav，
-      // 这里两种都接：panel 开右侧页签，side-nav 切宿主视图。
+      // 「打开」只进右侧伪浏览器页签，与视图声明的 mount 无关：
+      // 有 entry 的视图一律由 openPanelTab 承载，不再切换到宿主中间区。
       // 非中心页只允许打开自己的视图，避免插件互相拉起。
-      if (!isCenter && !pluginViewsForPanel().some((item) => item.pluginId === pluginId)) break;
-      const panelEntry = pluginViewsForPanel().find(
+      // 注意：中心页发这条消息时 pluginId 带的是「目标插件 id」而非中心页 id，
+      // 所以不能沿用上面的 isCenter，要看宿主自己渲染的是不是中心页。
+      const fromCenter = activePanelTab() && activePanelTab().pluginId === PANEL_CENTER_PLUGIN_ID;
+      if (!fromCenter && !pluginViewsOpenableInPanel().some((item) => item.pluginId === pluginId)) break;
+      const panelEntry = pluginViewsOpenableInPanel().find(
         (item) => item.pluginId === pluginId && (!data.viewId || item.view.id === data.viewId)
       );
-      if (panelEntry) {
-        openPanelTab(panelEntry.pluginId, panelEntry.view.id);
-        break;
-      }
-      const navEntry = pluginViewsForNav().find(
-        (view) => view.pluginId === pluginId && (!data.viewId || view.id === data.viewId)
-      );
-      if (navEntry) switchView(`plugin:${navEntry.pluginId}:${navEntry.id}`);
+      if (panelEntry) openPanelTab(panelEntry.pluginId, panelEntry.view.id);
       break;
     }
     case "plugin-action": {
@@ -532,6 +628,9 @@ function handlePanelMessage(event) {
       switch (String(data.action || "")) {
         case "detail":
           openPluginModal(targetId);
+          break;
+        case "grant":
+          if (!openPluginConsent(targetId)) openPluginModal(targetId);
           break;
         case "toggle":
           togglePlugin(targetId);
@@ -656,12 +755,18 @@ function bindPluginPanel() {
       const frame = elements.browserFrame;
       if (!frame || !activePanelTab()) return;
       pluginRuntime.panelRenderedKey = null;
-      if (frame.hasAttribute("srcdoc")) frame.removeAttribute("srcdoc");
+      clearPanelFrameContent();
       const token = ++pluginRuntime.panelRenderToken;
       setTimeout(() => {
         if (token === pluginRuntime.panelRenderToken) renderPanelFrame(true);
       }, 60);
     });
+  }
+
+  // 上一份文档加载完成后再补写排队中的最新内容，
+  // 保证连续两次渲染时后一次一定生效。
+  if (elements.browserFrame) {
+    elements.browserFrame.addEventListener("load", onPanelFrameLoaded);
   }
 
   window.addEventListener("message", handlePanelMessage);

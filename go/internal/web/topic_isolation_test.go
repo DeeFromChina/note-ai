@@ -2,22 +2,23 @@ package web
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 
+	"noteai/internal/deepseek"
 	"noteai/internal/model"
 )
 
 func TestTopicDocumentIsolatedPerOwner(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = false
 
-	_, _, aliceCookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"alice","password":"secret-password"}`, "")
-	_, _, bobCookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"bob","password":"secret-password"}`, "")
-	aliceCookie := strings.SplitN(aliceCookies[0], ";", 2)[0]
-	bobCookie := strings.SplitN(bobCookies[0], ";", 2)[0]
+	aliceKey, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "alice-cookie"}, "alice", "alice")
+	if err != nil {
+		t.Fatalf("save alice: %v", err)
+	}
+	bobKey, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "bob-cookie"}, "bob", "bob")
+	if err != nil {
+		t.Fatalf("save bob: %v", err)
+	}
 
 	const sharedID = "shared-topic"
 	if _, _, err := server.topicStore.Save("alice", sharedID, model.TopicDocument{Title: "alice 的主题", Turns: 1}); err != nil {
@@ -27,7 +28,10 @@ func TestTopicDocumentIsolatedPerOwner(t *testing.T) {
 		t.Fatalf("save bob topic: %v", err)
 	}
 
-	status, payload, _ := doJSONWithCookie(t, server.Handler(), http.MethodGet, "/api/session/"+sharedID, "", aliceCookie)
+	if !server.credentialStore.Activate(aliceKey) {
+		t.Fatal("activate alice")
+	}
+	status, payload := doJSON(t, server.Handler(), http.MethodGet, "/api/session/"+sharedID, "")
 	if status != http.StatusOK {
 		t.Fatalf("alice read: expected 200, got %d (%v)", status, payload["error"])
 	}
@@ -36,7 +40,10 @@ func TestTopicDocumentIsolatedPerOwner(t *testing.T) {
 		t.Fatalf("alice should see own topic, got %v", topicDoc["title"])
 	}
 
-	status, payload, _ = doJSONWithCookie(t, server.Handler(), http.MethodGet, "/api/session/"+sharedID, "", bobCookie)
+	if !server.credentialStore.Activate(bobKey) {
+		t.Fatal("activate bob")
+	}
+	status, payload = doJSON(t, server.Handler(), http.MethodGet, "/api/session/"+sharedID, "")
 	if status != http.StatusOK {
 		t.Fatalf("bob read: expected 200, got %d (%v)", status, payload["error"])
 	}
@@ -48,15 +55,18 @@ func TestTopicDocumentIsolatedPerOwner(t *testing.T) {
 
 func TestSessionDeleteRemovesTopic(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = false
 
-	_, _, cookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"carol","password":"secret-password"}`, "")
-	cookie := strings.SplitN(cookies[0], ";", 2)[0]
+	carolKey, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "carol-cookie"}, "carol", "carol")
+	if err != nil {
+		t.Fatalf("save carol: %v", err)
+	}
+	if !server.credentialStore.Activate(carolKey) {
+		t.Fatal("activate carol")
+	}
 
 	const sessionID = "delete-me"
-	status, payload, _ := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/chat",
-		`{"session_id":"`+sessionID+`","message":"聊聊"}`, cookie)
+	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat",
+		`{"session_id":"`+sessionID+`","message":"聊聊"}`)
 	if status != http.StatusOK {
 		t.Fatalf("chat: expected 200, got %d (%v)", status, payload["error"])
 	}
@@ -67,7 +77,7 @@ func TestSessionDeleteRemovesTopic(t *testing.T) {
 		t.Fatalf("topic should exist before delete: %v", err)
 	}
 
-	status, payload, _ = doJSONWithCookie(t, server.Handler(), http.MethodDelete, "/api/session/"+sessionID, "", cookie)
+	status, payload = doJSON(t, server.Handler(), http.MethodDelete, "/api/session/"+sessionID, "")
 	if status != http.StatusOK {
 		t.Fatalf("delete: expected 200, got %d (%v)", status, payload["error"])
 	}

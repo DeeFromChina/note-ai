@@ -22,6 +22,8 @@ import (
 
 	"noteai/internal/config"
 	"noteai/internal/dataformat"
+	"noteai/internal/deepseek"
+	"noteai/internal/store"
 	"noteai/internal/version"
 	"noteai/internal/web"
 )
@@ -106,6 +108,11 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 
+	// 旧版单用户 owner("local") 数据迁移到当前账号 owner，幂等，升级后历史会话/主题无感可见。
+	if err := migrateLegacyOwner(settings.DataDir); err != nil {
+		log.Fatalf("迁移旧版 owner 数据失败: %v", err)
+	}
+
 	server, err := web.NewServer(settings)
 	if err != nil {
 		log.Fatalf("init server: %v", err)
@@ -131,7 +138,7 @@ func main() {
 		}
 	}()
 
-	server.StartPlugins(web.LocalOwner)
+	server.StartPlugins(server.DefaultOwner())
 
 	if *openBrowser && !*daemon {
 		go openInBrowser(url)
@@ -180,6 +187,17 @@ func ensureDataFormat(dataDir string) error {
 		return fmt.Errorf("初始化数据格式标记失败: %w", err)
 	}
 	return nil
+}
+
+// migrateLegacyOwner 计算当前 owner（identity 优先，其次 fingerprint）并迁移旧版 local 数据。
+// 与 migrate 工具的 resolveOwner 规则一致，保持升级后数据归属口径统一。
+func migrateLegacyOwner(dataDir string) error {
+	credentials := deepseek.NewCredentialStore(dataDir)
+	owner := credentials.ActiveIdentity()
+	if owner == "" {
+		owner = credentials.ActiveKey()
+	}
+	return store.MigrateLegacyOwner(dataDir, owner)
 }
 
 func redirectLog(dataDir string) {

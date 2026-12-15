@@ -206,6 +206,11 @@ func (s *CredentialStore) ActiveLabel() string {
 	return payload.Accounts[payload.Active].Label
 }
 
+func (s *CredentialStore) ActiveIdentity() string {
+	payload := s.read()
+	return payload.Accounts[payload.Active].Identity
+}
+
 func (s *CredentialStore) ListAccounts() []AccountSummary {
 	payload := s.read()
 	items := make([]AccountSummary, 0, len(payload.Accounts))

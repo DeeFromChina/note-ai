@@ -213,7 +213,7 @@ func (s *Server) handleDeepseekSync(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := strings.TrimSpace(payload.Owner)
 	if owner == "" {
-		owner = LocalOwner
+		owner = s.currentOwner()
 	}
 
 	jobID := s.jobs.startSync()

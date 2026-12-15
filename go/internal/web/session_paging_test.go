@@ -30,7 +30,7 @@ func seedMessages(t *testing.T, sessionStore *store.SessionStore, sessionID stri
 
 func TestSessionEndpointPaginatesMessages(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	seedMessages(t, server.sessionStore, "paged-session", 120)
 
 	status, payload := doJSON(t, server.Handler(), http.MethodGet, "/api/session/paged-session?limit=50", "")
@@ -75,7 +75,7 @@ func TestSessionEndpointPaginatesMessages(t *testing.T) {
 
 func TestSessionEndpointReturnsEmptyPageForUnknownSession(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	status, payload := doJSON(t, server.Handler(), http.MethodGet, "/api/session/unknown-session", "")
 	if status != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", status)
@@ -87,7 +87,7 @@ func TestSessionEndpointReturnsEmptyPageForUnknownSession(t *testing.T) {
 
 func TestSessionsListUsesMetaIndexOnly(t *testing.T) {
 	server := newTestServer(t)
-	server.settings.SingleUser = true
+	activateTestAccount(t, server, "tester")
 	seedMessages(t, server.sessionStore, "meta-session-a", 4)
 	seedMessages(t, server.sessionStore, "meta-session-b", 6)
 

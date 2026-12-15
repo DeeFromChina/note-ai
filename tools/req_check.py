@@ -24,8 +24,11 @@ import kb_sync
 ROOT = Path(__file__).resolve().parent.parent
 REQ_DIR = ROOT / "requirements"
 
-REQ_STATUSES = {"待确认", "已确认", "已完成", "已作废"}
+REQ_STATUSES = {"待确认", "已确认", "进行中", "已完成", "已作废"}
 DELIVERY_STATES = {"已实现", "部分实现", "未实现", "未验证"}
+PROGRESS_STATES = {"TODO", "DOING"}
+ALL_STATES = DELIVERY_STATES | PROGRESS_STATES
+UNFINISHED_STATES = PROGRESS_STATES | {"部分实现", "未实现", "未验证"}
 BLANK_VALUES = {"待定", "无", "tbd", "todo", "-", "—", "n/a"}
 FR_ID_RE = re.compile(r"^FR-[A-Z]+-\d+$")
 RQ_ID_RE = re.compile(r"^RQ-\d{8}-\d+$")
@@ -113,6 +116,49 @@ def verify(req_dir=None, out=sys.stdout, err=sys.stderr):
     return 0
 
 
+def check_todo(req_dir=None, out=sys.stdout, err=sys.stderr):
+    """列出未完成的需求进度标记，供 git commit 前自查。
+
+    未完成 = 交付核对表状态 ∈ {TODO, DOING, 部分实现, 未实现, 未验证}，
+    或文档头部状态为「进行中」。返回 0 表示无未完成项，1 表示存在未完成项。
+    """
+    req_dir = Path(req_dir) if req_dir else REQ_DIR
+    if not req_dir.is_dir():
+        print("[check-todo] requirements/ 目录不存在。", file=err)
+        return 1
+
+    unfinished = []
+    for md in sorted(req_dir.glob("*.md")):
+        if md.name.startswith("_") or md.name == "README.md":
+            continue
+        rel_md = _rel(md)
+        text = md.read_text(encoding="utf-8")
+        if _doc_status(text) == "进行中":
+            unfinished.append(f"{rel_md} 文档状态「进行中」")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            s = line.strip()
+            if not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 2:
+                continue
+            rid = cells[0].strip("`").strip()
+            if not (RQ_ID_RE.match(rid) or FR_ID_RE.match(rid)):
+                continue
+            state = cells[1].strip()
+            if state in UNFINISHED_STATES:
+                unfinished.append(f"{rel_md}:{lineno} {rid} 进度「{state}」")
+
+    if unfinished:
+        print(f"[check-todo] 发现 {len(unfinished)} 项未完成：", file=err)
+        for item in unfinished:
+            print(f"  {item}", file=err)
+        return 1
+
+    print("[check-todo] 无未完成项。", file=out)
+    return 0
+
+
 def _rel(path):
     """相对仓库根显示路径；目录在仓库外时退回文件名，避免 relative_to 抛错。"""
     try:
@@ -164,7 +210,7 @@ def _req_rows(text):
         rid = cells[0].strip("`").strip()
         if not (rid.startswith("FR-") or rid.startswith("RQ-")):
             continue
-        if cells[1].strip() in DELIVERY_STATES:
+        if cells[1].strip() in ALL_STATES:
             continue
         yield lineno, rid, cells
 
@@ -286,7 +332,11 @@ def _check_anchor_cell(cell, lineno, rel_md, rid, docs, files, idents,
 def main(argv=None):
     ap = argparse.ArgumentParser(description="需求文档校验")
     ap.add_argument("--dir", default=None, help="需求目录，默认 requirements/")
+    ap.add_argument("--check-todo", action="store_true",
+                    help="只列出未完成的需求进度标记（git commit 前自查）")
     args = ap.parse_args(argv)
+    if args.check_todo:
+        return check_todo(args.dir)
     return verify(args.dir)
 
 

@@ -1,38 +1,4 @@
 {{define "overlays"}}
-    <div class="auth-shell" id="auth-shell" hidden>
-      <section class="auth-card">
-        <div class="brand auth-brand">
-          <div class="brand-mark">N</div>
-          <div>
-            <h1>Note AI</h1>
-            <p>持续对话，自动沉淀主题文档</p>
-          </div>
-        </div>
-        <div class="auth-tabs" role="tablist">
-          <button class="auth-tab active" id="auth-tab-login" type="button">登录</button>
-          <button class="auth-tab" id="auth-tab-register" type="button">注册</button>
-        </div>
-        <form class="auth-form" id="auth-form">
-          <label class="auth-label" for="auth-username">用户名</label>
-          <input class="auth-input" id="auth-username" name="username" autocomplete="username" placeholder="3-24 位中文、字母、数字、下划线或短横线" />
-          <label class="auth-label" for="auth-password">密码</label>
-          <div class="auth-input-wrap">
-            <input class="auth-input" id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="至少 6 位" />
-            <button class="auth-toggle" id="auth-password-toggle" type="button" aria-label="显示密码" title="显示密码">显示</button>
-          </div>
-          <div class="auth-confirm" id="auth-confirm-field">
-            <label class="auth-label" for="auth-password-confirm">确认密码</label>
-            <div class="auth-input-wrap">
-              <input class="auth-input" id="auth-password-confirm" name="password_confirm" type="password" autocomplete="new-password" placeholder="再次输入密码" />
-              <button class="auth-toggle" id="auth-password-confirm-toggle" type="button" aria-label="显示密码" title="显示密码">显示</button>
-            </div>
-          </div>
-          <p class="auth-error" id="auth-error"></p>
-          <button class="auth-submit" id="auth-submit" type="submit">登录</button>
-        </form>
-      </section>
-    </div>
-
     <div class="session-menu" id="session-menu" hidden>
       <button class="session-menu-item" type="button" data-action="rename">重命名</button>
       <button class="session-menu-item" type="button" data-action="pin">置顶</button>

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"noteai/internal/dataformat"
+	"noteai/internal/deepseek"
 	"noteai/internal/model"
 	"noteai/internal/store"
 )
@@ -57,7 +58,7 @@ func TestConvertOneStreamsMessagesAndVerifies(t *testing.T) {
 		t.Fatalf("new session store: %v", err)
 	}
 
-	record, err := convertOne(sessionStore, path, 1)
+	record, err := convertOne(sessionStore, path, 1, "deepseek-owner")
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestConvertOneStreamsMessagesAndVerifies(t *testing.T) {
 	if !ok {
 		t.Fatal("migrated session missing meta")
 	}
-	if meta.Title != legacy.Title || meta.Owner != legacy.User {
+	if meta.Title != legacy.Title || meta.Owner != "deepseek-owner" {
 		t.Fatalf("meta mismatch: %+v", meta)
 	}
 	if !meta.Pinned {
@@ -112,10 +113,10 @@ func TestConvertOneIsIdempotentWhenContentMatches(t *testing.T) {
 		t.Fatalf("new session store: %v", err)
 	}
 
-	if _, err := convertOne(sessionStore, path, 200); err != nil {
+	if _, err := convertOne(sessionStore, path, 200, "local"); err != nil {
 		t.Fatalf("first convert: %v", err)
 	}
-	if _, err := convertOne(sessionStore, path, 200); err != nil {
+	if _, err := convertOne(sessionStore, path, 200, "local"); err != nil {
 		t.Fatalf("second convert should be idempotent: %v", err)
 	}
 	if count := sessionStore.MessageCount("repeat-session"); count != 2 {
@@ -145,7 +146,7 @@ func TestConvertOneDetectsConflictingExistingSession(t *testing.T) {
 		t.Fatalf("seed conflict: %v", err)
 	}
 
-	if _, err := convertOne(sessionStore, path, 200); err == nil {
+	if _, err := convertOne(sessionStore, path, 200, "local"); err == nil {
 		t.Fatal("expected conflict error when content differs")
 	}
 }
@@ -168,7 +169,7 @@ func TestConvertOneHandlesMessagesBeforeSessionID(t *testing.T) {
 		t.Fatalf("new session store: %v", err)
 	}
 
-	record, err := convertOne(sessionStore, path, 200)
+	record, err := convertOne(sessionStore, path, 200, "local")
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
@@ -196,7 +197,7 @@ func TestArchiveLegacyMovesOriginalsAndWritesManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new session store: %v", err)
 	}
-	record, err := convertOne(sessionStore, path, 200)
+	record, err := convertOne(sessionStore, path, 200, "local")
 	if err != nil {
 		t.Fatalf("convert: %v", err)
 	}
@@ -285,7 +286,7 @@ func TestMigrateTopicsMovesIntoOwnerDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new session store: %v", err)
 	}
-	if _, err := convertOne(sessionStore, path, 200); err != nil {
+	if _, err := convertOne(sessionStore, path, 200, "alice"); err != nil {
 		t.Fatalf("convert session: %v", err)
 	}
 
@@ -346,5 +347,30 @@ func TestMigrateTopicsFailsWhenSessionMissing(t *testing.T) {
 	}
 	if len(results) != 0 || len(failed) != 1 {
 		t.Fatalf("orphan topic should fail, results=%v failed=%v", results, failed)
+	}
+}
+
+func TestResolveOwner(t *testing.T) {
+	if got := resolveOwner(t.TempDir()); got != "" {
+		t.Fatalf("无凭证时应返回空 owner，got %q", got)
+	}
+
+	dataDir := t.TempDir()
+	credentials := deepseek.NewCredentialStore(dataDir)
+	if _, err := credentials.SaveWithIdentity(deepseek.Credentials{Cookie: "c", Bearer: "b"}, "label", "identity-1"); err != nil {
+		t.Fatalf("save with identity: %v", err)
+	}
+	if got := resolveOwner(dataDir); got != "identity-1" {
+		t.Fatalf("identity 优先，got %q want identity-1", got)
+	}
+
+	dataDir2 := t.TempDir()
+	credentials2 := deepseek.NewCredentialStore(dataDir2)
+	key, err := credentials2.Save(deepseek.Credentials{Cookie: "c", Bearer: "b"}, "label")
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if got := resolveOwner(dataDir2); got != key {
+		t.Fatalf("无 identity 应退回 fingerprint，got %q want %q", got, key)
 	}
 }

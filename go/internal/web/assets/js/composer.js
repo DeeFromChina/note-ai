@@ -94,7 +94,6 @@ function composerResetSources() {
 // composerPoll 取走宿主侧队列里的插件注入文本与会话刷新标记。
 // 队列在面板关闭时同样生效，因此插件不需要保持面板打开。
 async function composerPoll() {
-  if (!state.user) return;
   try {
     const response = await apiFetch("/api/composer/pending");
     if (!response.ok) return;

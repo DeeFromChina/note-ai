@@ -1,7 +1,11 @@
 package web
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"noteai/internal/config"
@@ -18,15 +22,40 @@ func newTestServer(t *testing.T) *Server {
 	return server
 }
 
+func activateTestAccount(t *testing.T, server *Server, identity string) {
+	t.Helper()
+	if _, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{}, identity, identity); err != nil {
+		t.Fatalf("activate test account: %v", err)
+	}
+}
+
 func newAuthedServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	server := newTestServer(t)
-	_, _, cookies := doJSONWithCookie(t, server.Handler(), http.MethodPost, "/api/auth/register",
-		`{"username":"tester","password":"secret123"}`, "")
-	if len(cookies) == 0 {
-		t.Fatal("expected session cookie after register")
+	activateTestAccount(t, server, "tester")
+	return server, ""
+}
+
+func doJSONWithCookie(t *testing.T, handler http.Handler, method, path, body, cookie string) (int, map[string]any, []string) {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
 	}
-	return server, cookies[0]
+	req := httptest.NewRequest(method, path, reader)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var payload map[string]any
+	if rec.Body.Len() > 0 {
+		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+	}
+	return rec.Code, payload, rec.Result().Header.Values("Set-Cookie")
 }
 
 func doJSON(t *testing.T, handler http.Handler, method, path, body string) (int, map[string]any) {
@@ -41,29 +70,26 @@ func doJSONAuthed(t *testing.T, handler http.Handler, cookie, method, path, body
 	return status, payload
 }
 
-func TestDeepseekEndpointsRequireLogin(t *testing.T) {
+func TestDeepseekEndpointsRequireAccount(t *testing.T) {
 	server := newTestServer(t)
 	cases := []struct{ method, path string }{
-		{http.MethodGet, "/api/deepseek/credentials"},
-		{http.MethodPost, "/api/deepseek/verify"},
 		{http.MethodPost, "/api/deepseek/sync"},
-		{http.MethodGet, "/api/deepseek/accounts"},
-		{http.MethodPost, "/api/deepseek/login"},
+		{http.MethodGet, "/api/deepseek/sync/job-1"},
 	}
 	for _, c := range cases {
 		status, payload := doJSON(t, server.Handler(), c.method, c.path, "")
 		if status != http.StatusUnauthorized {
 			t.Fatalf("%s %s: expected 401, got %d", c.method, c.path, status)
 		}
-		if payload["error"] != "请先登录" {
+		if payload["error"] != "请先绑定 DeepSeek 账号" {
 			t.Fatalf("%s %s: unexpected error: %v", c.method, c.path, payload["error"])
 		}
 	}
 }
 
 func TestVerifyWithoutCredentialsMatchesPython(t *testing.T) {
-	server, cookie := newAuthedServer(t)
-	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/verify", "")
+	server := newTestServer(t)
+	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/deepseek/verify", "")
 	if status != http.StatusBadGateway {
 		t.Fatalf("expected 502, got %d", status)
 	}
@@ -73,8 +99,9 @@ func TestVerifyWithoutCredentialsMatchesPython(t *testing.T) {
 }
 
 func TestSyncWithoutCredentialsFailsAsJob(t *testing.T) {
-	server, cookie := newAuthedServer(t)
-	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/sync", `{}`)
+	server := newTestServer(t)
+	activateTestAccount(t, server, "tester")
+	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/deepseek/sync", `{}`)
 	if status != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d", status)
 	}
@@ -85,7 +112,7 @@ func TestSyncWithoutCredentialsFailsAsJob(t *testing.T) {
 
 	var job map[string]any
 	for index := 0; index < 100; index++ {
-		_, job = doJSONAuthed(t, server.Handler(), cookie, http.MethodGet, "/api/deepseek/sync/"+jobID, "")
+		_, job = doJSON(t, server.Handler(), http.MethodGet, "/api/deepseek/sync/"+jobID, "")
 		if job["status"] != "running" {
 			break
 		}
@@ -144,23 +171,23 @@ func TestLoginStatusPayloadShapes(t *testing.T) {
 }
 
 func TestCredentialsClearRemovesActiveAccountOnly(t *testing.T) {
-	server, cookie := newAuthedServer(t)
+	server := newTestServer(t)
 
-	doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/credentials", `{"cookie":"a=1","label":"账号A"}`)
-	doJSONAuthed(t, server.Handler(), cookie, http.MethodPost, "/api/deepseek/credentials", `{"bearer":"tok","label":"账号B"}`)
+	doJSON(t, server.Handler(), http.MethodPost, "/api/deepseek/credentials", `{"cookie":"a=1","label":"账号A"}`)
+	doJSON(t, server.Handler(), http.MethodPost, "/api/deepseek/credentials", `{"bearer":"tok","label":"账号B"}`)
 
-	_, before := doJSONAuthed(t, server.Handler(), cookie, http.MethodGet, "/api/deepseek/credentials", "")
+	_, before := doJSON(t, server.Handler(), http.MethodGet, "/api/deepseek/credentials", "")
 	accounts, _ := before["accounts"].([]any)
 	if len(accounts) != 2 {
 		t.Fatalf("expected 2 accounts, got %v", before["accounts"])
 	}
 
-	status, payload := doJSONAuthed(t, server.Handler(), cookie, http.MethodDelete, "/api/deepseek/credentials", "")
+	status, payload := doJSON(t, server.Handler(), http.MethodDelete, "/api/deepseek/credentials", "")
 	if status != http.StatusOK || payload["ok"] != true {
 		t.Fatalf("unexpected clear response: %d %v", status, payload)
 	}
 
-	_, after := doJSONAuthed(t, server.Handler(), cookie, http.MethodGet, "/api/deepseek/credentials", "")
+	_, after := doJSON(t, server.Handler(), http.MethodGet, "/api/deepseek/credentials", "")
 	remaining, _ := after["accounts"].([]any)
 	if len(remaining) != 1 {
 		t.Fatalf("clear must only drop the active account, got %v", after["accounts"])
