@@ -30,7 +30,6 @@ PUBLIC_FILES = {
     "LICENSE",
     "README.md",
     "release.sh",
-    "DirectoryV3.xml",
 }
 
 # docs/ 默认忽略，仅此一份公开
