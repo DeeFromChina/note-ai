@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -48,6 +49,8 @@ var (
 	ErrManifestMismatch = errors.New("plugin manifest does not match catalog entry")
 	// ErrPrivilegedPermission 表示白名单内的官方插件申请了白名单没有为它列出的特权能力。
 	ErrPrivilegedPermission = errors.New("plugin declares a privileged permission outside its whitelist")
+	// ErrStyleScope 表示插件样式表含全局作用域选择器，会越出插件根容器影响宿主界面。
+	ErrStyleScope = errors.New("plugin stylesheet declares a global scope selector")
 )
 
 // Trust 描述安装包的来源可信度，决定前端是否要给出「未知来源」告警。
@@ -137,6 +140,31 @@ func containsPermission(permissions []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// globalScopeSelectorPattern 匹配插件样式表里会越出插件根容器的选择器。
+// 插件视图渲染在 #note-ai-panel-root 内，凡是直接选中 html / body / * / :root 的规则，
+// 都可能改写宿主 chrome 的字号、颜色、边距乃至可见性，因此在安装期就拦下来。
+var globalScopeSelectorPattern = regexp.MustCompile(`(?m)^\s*(?:@[^\n{]*)?\s*(?:html|body|\*|:root)\s*[,{:]`)
+
+// verifyStyleScope 在安装期检查插件声明的每个样式表，含全局作用域选择器则拒绝安装。
+// 前端已用 @scope 与宿主 !important 做运行时兜底，这里再加一道安装期闸门，
+// 让「会污染宿主的包」根本进不来，而不是等到渲染时靠兜底盖住。
+func verifyStyleScope(manifest Manifest, stageDir string) error {
+	for _, view := range manifest.Contributes.Views {
+		for _, style := range view.Styles {
+			path := filepath.Join(stageDir, filepath.FromSlash(style))
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("%w: stylesheet %s missing", ErrInvalidArchive, style)
+			}
+			if match := globalScopeSelectorPattern.Find(content); match != nil {
+				selector := strings.TrimSpace(string(match))
+				return fmt.Errorf("%w: %s in %s", ErrStyleScope, selector, style)
+			}
+		}
+	}
+	return nil
 }
 
 // samePermissionSet 比较两组权限是否等价：顺序与重复不影响判定。
@@ -390,6 +418,11 @@ func (r *Registry) Install(archivePath string, opts InstallOptions) (Installed, 
 	// 特权能力只对白名单里为该插件明确列出的项开放，越权声明在安装前就拒绝，
 	// 而不是等到授权环节再静默丢弃——那样用户会以为自己申请成功了。
 	if err := verifyPrivilegedDeclarations(manifest); err != nil {
+		return Installed{}, err
+	}
+	// 插件样式若含全局作用域选择器，渲染时会越出插件根容器改写宿主界面，
+	// 在安装期就拒绝，避免用户装上之后才发现宿主外观被改。
+	if err := verifyStyleScope(manifest, stageDir); err != nil {
 		return Installed{}, err
 	}
 

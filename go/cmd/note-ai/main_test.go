@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"noteai/internal/dataformat"
@@ -33,29 +32,30 @@ func TestEnsureDataFormatPassesWhenAlreadyCurrent(t *testing.T) {
 	}
 }
 
-func TestEnsureDataFormatBlocksLegacySessions(t *testing.T) {
+func TestEnsureDataFormatMigratesLegacySessionsAutomatically(t *testing.T) {
 	dataDir := t.TempDir()
 	sessionsDir := filepath.Join(dataDir, "sessions")
 	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
 		t.Fatalf("create sessions dir: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(sessionsDir, "legacy.json"), []byte(`{"messages":[]}`), 0o644); err != nil {
+	legacy := `{"session_id":"auto-migrate","title":"自动迁移","messages":[{"role":"user","content":"hi","created_at":"2026-12-01T00:00:00Z"}]}`
+	if err := os.WriteFile(filepath.Join(sessionsDir, "auto-migrate.json"), []byte(legacy), 0o644); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
 
-	err := ensureDataFormat(dataDir)
-	if err == nil {
-		t.Fatal("legacy data should block startup")
+	if err := ensureDataFormat(dataDir); err != nil {
+		t.Fatalf("legacy data should migrate automatically: %v", err)
 	}
-	message := err.Error()
-	for _, want := range []string{dataformat.LegacyToolName, "sessions"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("error message missing %q: %s", want, message)
-		}
+	marker, ok := dataformat.Read(dataDir)
+	if !ok || marker.Schema != dataformat.CurrentSchema {
+		t.Fatalf("marker should be current schema: %+v", marker)
+	}
+	if _, err := os.Stat(filepath.Join(sessionsDir, "auto-migrate.json")); !os.IsNotExist(err) {
+		t.Fatal("legacy file should be archived")
 	}
 }
 
-func TestEnsureDataFormatRejectsOlderSchemaWithoutLegacyFiles(t *testing.T) {
+func TestEnsureDataFormatMigratesOlderSchemaAutomatically(t *testing.T) {
 	dataDir := t.TempDir()
 	if err := dataformat.Write(dataDir, dataformat.Marker{
 		Schema:    dataformat.LegacySchema,
@@ -63,7 +63,11 @@ func TestEnsureDataFormatRejectsOlderSchemaWithoutLegacyFiles(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write marker: %v", err)
 	}
-	if err := ensureDataFormat(dataDir); err == nil {
-		t.Fatal("older schema should block startup")
+	if err := ensureDataFormat(dataDir); err != nil {
+		t.Fatalf("schema 1 should migrate automatically: %v", err)
+	}
+	marker, ok := dataformat.Read(dataDir)
+	if !ok || marker.Schema != dataformat.CurrentSchema {
+		t.Fatalf("marker should be upgraded to current schema: %+v", marker)
 	}
 }

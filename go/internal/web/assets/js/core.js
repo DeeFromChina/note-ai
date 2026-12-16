@@ -73,18 +73,97 @@ function enterApp() {
   startComposerPolling();
 }
 
+const UPDATE_RELEASE_URL = "https://github.com/DeeFromChina/note-ai/releases/latest";
+
+async function fetchUpdateStatus() {
+  const response = await fetch("/api/version");
+  if (!response.ok) return null;
+  return await response.json();
+}
+
 async function checkForUpdates() {
   try {
-    const response = await fetch("/api/version");
-    if (!response.ok) return;
-    const payload = await response.json();
-    if (!payload.should_notify || !payload.has_update || !payload.latest) return;
-    const pill = elements.updatePill;
-    pill.textContent = `发现新版本 v${payload.latest}`;
-    pill.href = payload.url || "https://github.com/DeeFromChina/note-ai/releases/latest";
-    pill.hidden = false;
+    const payload = await fetchUpdateStatus();
+    if (!payload) return;
+    state.updateStatus = payload;
+    renderUpdatePill();
   } catch (error) {
     // update check is best-effort and must never block the app
+  }
+}
+
+function renderUpdatePill() {
+  const payload = state.updateStatus;
+  if (!payload) return;
+  const pill = elements.updatePill;
+  if (payload.outdated) {
+    pill.textContent = "版本过旧，需手动安装";
+    pill.hidden = false;
+    return;
+  }
+  if (!payload.should_notify || !payload.has_update || !payload.latest) return;
+  pill.textContent = `发现新版本 v${payload.latest}`;
+  pill.hidden = false;
+}
+
+function onUpdatePillClick(event) {
+  event.preventDefault();
+  const payload = state.updateStatus;
+  if (!payload) return;
+  if (payload.outdated) {
+    window.open(payload.url || UPDATE_RELEASE_URL, "_blank", "noopener");
+    return;
+  }
+  promptUpdateDownload(payload);
+}
+
+function promptUpdateDownload(payload) {
+  openConfirmModal(
+    "发现新版本",
+    `检测到新版本 v${payload.latest}，是否下载并安装更新？安装完成后应用会自动重启。`,
+    () => installUpdate(),
+  );
+}
+
+async function installUpdate() {
+  setBusy(true, "正在下载更新...");
+  try {
+    const response = await apiFetch("/api/update/install", { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw makeApiError(payload, "更新失败");
+    setBusy(true, "更新已下载，应用即将重启...");
+  } catch (error) {
+    setBusy(false, error.message || "更新失败");
+  }
+}
+
+async function checkUpdateNow() {
+  closeAccountMenu();
+  setBusy(true, "正在检查更新...");
+  try {
+    const payload = await fetchUpdateStatus();
+    state.updateStatus = payload;
+    renderUpdatePill();
+    if (!payload) {
+      setBusy(false, "检查更新失败");
+      return;
+    }
+    if (payload.outdated) {
+      setBusy(false, "版本过旧，需手动安装");
+      openConfirmModal("版本过旧", "当前版本过旧，无法自动更新。是否前往下载页面手动安装？", () => {
+        window.open(payload.url || UPDATE_RELEASE_URL, "_blank", "noopener");
+      });
+      return;
+    }
+    if (!payload.has_update) {
+      setBusy(false, "已是最新版本");
+      openConfirmModal("已是最新版本", `当前已是最新版本 v${payload.current}。`, () => {});
+      return;
+    }
+    setBusy(false, `发现新版本 v${payload.latest}`);
+    promptUpdateDownload(payload);
+  } catch (error) {
+    setBusy(false, error.message || "检查更新失败");
   }
 }
 
@@ -125,6 +204,7 @@ function bindEvents() {
   elements.brandHome.addEventListener("click", goWelcome);
   elements.accountButton.addEventListener("click", toggleAccountMenu);
   elements.accountMenu.addEventListener("click", onAccountMenuAction);
+  elements.updatePill.addEventListener("click", onUpdatePillClick);
   elements.sessionMenu.addEventListener("click", onSessionMenuAction);
   document.addEventListener("click", (event) => {
     if (!elements.sessionMenu.hidden) {

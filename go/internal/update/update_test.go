@@ -97,3 +97,40 @@ func TestIsNewerComparesSegments(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusMarksOutdatedForVeryOldVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.2.0","html_url":"https://example.com"}`))
+	}))
+	defer server.Close()
+
+	status := newTestChecker(server.URL).Status(context.Background(), "0.1.0")
+	if !status.Outdated {
+		t.Fatalf("0.1.0 should be outdated, got %+v", status)
+	}
+}
+
+func TestStatusNotOutdatedForSupportedVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"tag_name":"v0.3.0","html_url":"https://example.com"}`))
+	}))
+	defer server.Close()
+
+	status := newTestChecker(server.URL).Status(context.Background(), "0.2.0")
+	if status.Outdated {
+		t.Fatalf("0.2.0 should not be outdated, got %+v", status)
+	}
+}
+
+func TestAssetURLMatchesArch(t *testing.T) {
+	assets := []releaseAsset{
+		{Name: "NoteAI-macos-arm64.zip", BrowserDownloadURL: "https://example.com/arm64.zip"},
+		{Name: "NoteAI-macos-amd64.zip", BrowserDownloadURL: "https://example.com/amd64.zip"},
+	}
+	if url, name := assetURL(assets, "arm64"); url != "https://example.com/arm64.zip" || name != "NoteAI-macos-arm64.zip" {
+		t.Fatalf("arm64 match: %q %q", url, name)
+	}
+	if url, name := assetURL(assets, "386"); url != "" || name != "" {
+		t.Fatalf("unmatched arch should be empty: %q %q", url, name)
+	}
+}

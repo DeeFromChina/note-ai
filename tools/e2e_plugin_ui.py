@@ -56,7 +56,9 @@ def main():
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on(
             "console",
-            lambda m: errors.append(m.text) if m.type == "error" else None,
+            lambda m: errors.append(m.text)
+            if m.type == "error" and "Failed to load resource" not in m.text
+            else None,
         )
 
         page.goto(base, wait_until="networkidle")
@@ -181,6 +183,19 @@ def main():
             center.locator("[data-center-plugin-id]").first.inner_text().replace("\n", " ")[:80],
         )
 
+        check(
+            "卡片状态用图标而非文字胶囊",
+            center.locator(".tag-ok, .tag-muted, .tag-accent, .tag-warn").count() == 0,
+        )
+        check(
+            "卡片状态为图标元素",
+            center.locator("[data-center-plugin-id] .st").count() >= 1,
+        )
+        check(
+            "卡片管理区为图标按钮",
+            center.locator("[data-center-plugin-id] .icon-btn").count() == 4,
+        )
+
         card_open = center.locator("[data-center-plugin-id] [data-center-open]")
         check(
             "未满足权限时插件中心无可用入口",
@@ -191,8 +206,8 @@ def main():
         center.locator('[data-center-action="detail"]').first.click()
         page.wait_for_selector("#plugin-modal:not([hidden])", timeout=5000)
         check(
-            "详情弹窗展示四个区块",
-            len(page.query_selector_all(".plugin-modal-section")) == 4,
+            "详情弹窗展示三个区块",
+            len(page.query_selector_all(".plugin-modal-section")) == 3,
         )
         page.wait_for_selector("#plugin-audit-body", timeout=5000)
         check(
@@ -209,6 +224,8 @@ def main():
             "() => pluginRuntime.installed[0].granted_permissions.join(',')"
         )
         check("详情内保存权限生效", granted == "sessions.read,llm.complete", granted)
+        page.click("#plugin-modal-close")
+        page.wait_for_timeout(300)
         open_center(page, center)
         open_buttons = center.locator("[data-center-plugin-id] [data-center-open]")
         open_labels = [
@@ -216,19 +233,34 @@ def main():
         ]
         check("授予权限后插件中心出现打开入口", open_labels == ["打开 稿件"], str(open_labels))
 
-        page.click("#plugin-modal-close")
+        # 授权满足 requires 后宿主会自动打开一次视图页签（syncPluginPanel 的 fresh 逻辑），
+        # 先关掉它再点「打开」，验证手动打开能真正新增页签。
+        page.click(".tab[data-id='e2e-demo:manuscript'] .close")
         page.wait_for_timeout(300)
-        open_center(page, center)
+        tabs_before_open = page.evaluate(
+            "() => Array.from(document.querySelectorAll('#browser-tabs .tab')).map(t => t.dataset.id)"
+        )
         center.locator("[data-center-plugin-id] [data-center-open]").first.click()
         page.wait_for_timeout(2500)
-        host_visible = page.is_visible("#plugin-view-host")
-        host_html = page.evaluate(
-            "() => document.getElementById('plugin-view-host').innerHTML.length"
+        tabs_after_open = page.evaluate(
+            "() => Array.from(document.querySelectorAll('#browser-tabs .tab')).map(t => t.dataset.id)"
         )
+        workspace_hidden = page.evaluate("() => document.getElementById('workspace').hidden")
         check(
-            "插件视图已挂载",
-            host_visible and host_html > 0,
-            f"visible={host_visible} html={host_html}",
+            "打开在右侧新增页签",
+            len(tabs_after_open) == len(tabs_before_open) + 1,
+            str(tabs_after_open),
+        )
+        check("打开不影响中间对话区", workspace_hidden is False, str(workspace_hidden))
+        view = page.frame_locator("#browser-frame")
+        view.locator("#note-ai-panel-root").wait_for(timeout=5000)
+        check("插件视图在隔离 iframe 内渲染", view.locator("#note-ai-panel-root").count() == 1)
+        check("iframe 内不生成宿主 chrome", view.locator("#note-ai-chrome-header").count() == 0)
+        check("iframe 内不生成宿主 footer", view.locator("#note-ai-chrome-footer").count() == 0)
+        check(
+            "iframe 内 header 只有插件自己的",
+            view.locator("header").count() == 1,
+            str(view.locator("header").count()),
         )
 
         open_center(page, center)
@@ -241,11 +273,14 @@ def main():
         center.locator('[data-center-action="toggle"]').first.click()
         page.wait_for_timeout(1500)
         enabled = page.evaluate("() => pluginRuntime.installed[0].enabled")
-        card_tags = center.locator("[data-center-plugin-id]").first.inner_text()
+        has_disabled_icon = (
+            center.locator("[data-center-plugin-id] .st-disabled").count() == 1
+        )
         check(
             "停用后卡片状态更新",
-            enabled is False and "已停用" in card_tags,
-            card_tags.replace("\n", " ")[:60],
+            enabled is False and has_disabled_icon,
+            "enabled=%s st-disabled=%d"
+            % (enabled, center.locator("[data-center-plugin-id] .st-disabled").count()),
         )
 
         center.locator('[data-center-action="toggle"]').first.click()

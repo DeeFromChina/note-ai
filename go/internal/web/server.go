@@ -116,6 +116,7 @@ func NewServer(settings config.Settings) (*Server, error) {
 		fmt.Printf("plugin center disabled: %v\n", err)
 	}
 	s.pluginAPI.SetPluginCenterPubKey(settings.PluginCenterPubKey)
+	s.pluginAPI.SetPluginCenterSubmitToken(settings.PluginCenterSubmitToken)
 	s.pluginAPI.SetAudit(s.pluginAudit)
 
 	s.mux = s.buildMux()
@@ -283,6 +284,7 @@ func isLocalOrigin(origin string) bool {
 var apiPublicPaths = map[string]bool{
 	"/api/health":               true,
 	"/api/version":              true,
+	"/api/update/install":       true,
 	"/api/deepseek/login":       true,
 	"/api/deepseek/credentials": true,
 	"/api/deepseek/accounts":    true,
@@ -342,6 +344,7 @@ func (s *Server) buildMux() *http.ServeMux {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "note-ai"})
 	})
 	mux.HandleFunc("/api/version", s.handleVersion)
+	mux.HandleFunc("/api/update/install", s.handleUpdateInstall)
 	mux.HandleFunc("/api/sessions", s.handleSessions)
 	mux.HandleFunc("/api/deepseek/credentials", s.handleDeepseekCredentials)
 	mux.HandleFunc("/api/deepseek/accounts", s.handleDeepseekAccounts)

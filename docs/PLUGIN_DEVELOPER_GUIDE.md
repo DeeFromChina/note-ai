@@ -251,7 +251,7 @@ window.NoteAI.host.register({
 | `title` | string | 无 | 必填，导航与页签标题 |
 | `entry` | string | 无 | 必填，相对 `web/` 的入口脚本 |
 | `styles` | string[] | `[]` | 相对 `web/` 的样式表列表 |
-| `mount` | string | `side-nav` | 只能取 `side-nav` / `panel` / `command`，三者的承载方式见第 6 节 |
+| `mount` | string | `side-nav` | 只能取 `side-nav` / `panel` / `command`，决定「安装后是否自动开页签」，见第 6 节 |
 | `requires` | string[] | `[]` | 需要宿主已授予的权限；未满足则入口不展示 |
 
 **commands[]**（命令）：`{ "id": "...", "title": "..." }`。`id` 或 `title` 为空会被丢弃。当前宿主**只登记命令、不提供任何触发入口**，属于预留。
@@ -283,6 +283,8 @@ window.NoteAI.host.register({
 | 路径穿越 | 每个条目都经 `safeJoin` 校验，含 `..` 或指向包外的软链会被拒绝 |
 | 文件权限 | 归档里权限位为 0 的按 644 落地；可执行文件在非 Windows 平台启动前会被宿主补 755 |
 | 软链接 | tar 只处理目录与普通文件，符号链接等其它类型被跳过 |
+
+> **`.nap` 是什么**：`.nap`（**N**ote **A**I **P**lugin）是插件包在插件中心链路里的约定扩展名，**本质上就是一个 ZIP 归档**，内容与 `.zip` 完全一致——`plugin.json` 在包根、加上侧车与前端资源，没有独立格式。宿主按文件头前两字节判定格式（不认扩展名），插件中心也按 zip 读取并解析包根 `plugin.json`。因此**提交到插件中心时 `.zip` 与 `.nap` 都可以**，中心只是在转存时统一以 `.nap` 命名（下载文件名形如 `{id}-{version}.nap`）；把一个 `.zip` 改名为 `.nap` 不影响能否安装。
 
 推荐打包命令（在插件目录内执行，保证 `plugin.json` 在包根）：
 
@@ -338,10 +340,12 @@ note-ai-plugin-catalog-v1
 <version>
 <download_sha256>
 <min_host_version>
+<permissions>
 ```
 
 - `download_sha256` 必须小写十六进制；宿主在验签前会先 `trim` 并转小写，中心侧也应按同一规范生成，避免大小写差异导致验签失败。
-- 四个字段在签名时取**去首尾空白后**的值。
+- `permissions` 为**排序后逗号拼接**的字符串（`sort.Strings` 字典序），空数组记为空字符串；中心侧须用完全相同的排序规则生成，否则验签失败。
+- 五个字段在签名时取**去首尾空白后**的值。
 - 签名算法：`ed25519`，私钥由中心保管，公钥以 base64（32 字节原始公钥）形式内置到宿主。
 
 **目录条目新增字段**：
@@ -448,15 +452,17 @@ Unix Socket 路径由宿主生成，位于插件包目录内；路径过长时�
 
 ## 6. 前端视图开发
 
-三种挂载点的承载方式完全不同，**这是最容易做错的一节**。
+三种挂载点的承载方式不同，**这是最容易做错的一节**。
 
 | mount | 承载方式 | 是否有渲染入口 | 适合 |
 |---|---|---|---|
-| `panel` | 右侧伪浏览器的隔离 iframe | 有，`render(root, host)` | 需要界面的插件（推荐） |
-| `side-nav` | 宿主左侧导航项，复用宿主主区 | 有，`render(container, ctx)` | 需要与宿主主区联动的轻量视图 |
+| `panel` | 右侧伪浏览器的隔离 iframe，**安装后自动开一个页签** | 有，`render(root, host)` | 需要界面的插件（推荐） |
+| `side-nav` | 右侧伪浏览器的隔离 iframe，**不自动开页签，由「打开」按钮按需开** | 有，`render(root, host)` | 需要界面但不想抢占首次视野的插件 |
 | `command` | 仅登记，不出现在任何界面 | 无 | 预留 |
 
-未声明 `mount` 的视图按 `side-nav` 处理。**新插件建议一律用 `panel`**：隔离更彻底，前端资源加载方式也更可控。
+未声明 `mount` 的视图按 `side-nav` 处理。**新插件建议一律用 `panel`**：隔离更彻底，装完即可见。
+
+**`mount` 只决定「安装后是否自动开页签」，不决定渲染位置。** 只要视图声明了 `entry` 且所需权限已授予，宿主就把它放进右侧伪浏览器的隔离 iframe 渲染，与 `mount` 取值无关；插件中心卡片上的「打开」按钮、面板内的 `host.openView()` 都只开右侧页签，不会切换到宿主中间区。宿主不再为任何插件视图提供中间区渲染入口。
 
 ### 6.1 `panel` 视图（推荐）
 
@@ -473,6 +479,16 @@ Unix Socket 路径由宿主生成，位于插件包目录内；路径过长时�
 宿主会先用**带登录态**的请求把 `styles` 与 `entry` 取回来，再把内容内联进 `srcdoc`。原因是：`sandbox="allow-scripts"` 的 iframe 是 opaque origin，宿主登录 Cookie（SameSite=Lax）不会随它的子资源请求发送，如果插件在页面里写 `<link href>` 或 `<script src>`，请求会被宿主的登录校验拦成 401。
 
 **所以：panel 视图的入口脚本里不要写任何 `<link rel=stylesheet>` 或 `<script src>`。** 需要额外资源时，把文件放进包里，由 `styles` 声明，或通过 `host.api.fetch` 走代理取数据。
+
+#### 样式作用域约束（安装期校验）
+
+宿主页面是插件与宿主 chrome 共用的同一份文档，所以 `styles` 里声明的样式表会被限制在插件根容器内运行。为守住这条边界，安装时会静态检查每个 `styles` 文件：
+
+- **禁止**出现裸 `html`、`body`、`*`、`:root` 选择器（含写在 `@media` / `@supports` 里）。命中任一条，安装直接失败，错误信息会指出命中的选择器与所在文件。
+- **推荐**所有规则都以插件自己的根类名开头，例如 `.np-wrap`、`.np-header`；需要主题变量时用 `.np-wrap{--np-accent:...}`，不要写 `:root{...}`。
+- 运行时也不要往 `head` 追加全局 `style`：宿主会把自身 chrome 样式表钉在文档末尾并带 `!important`，插件的全局声明不会生效，只会让你的界面表现与预期不符。
+
+需要覆盖宿主主题色时，请读宿主注入的 CSS 变量（如 `var(--accent)`）来适配，而不是改写宿主变量。
 
 #### `window.NoteAI.host` 完整契约
 
@@ -559,33 +575,20 @@ window.NoteAI.host.register({
 
 ### 6.2 `side-nav` 视图
 
-`side-nav` 视图的入口脚本在**宿主页面内**执行（同源），因此加载方式与 panel 完全不同：
+`side-nav` 与 `panel` 的**运行环境完全相同**：都跑在右侧伪浏览器的 `sandbox="allow-scripts"` 隔离 iframe 内，宿主能力同样通过 postMessage RPC 开放，`host` 对象的成员与 6.1 节一致。
 
-- 宿主用 `<script src="/api/plugins/<id>/web/<entry>">` 加载入口脚本，样式用 `<link href>` 加载。这里同源，登录 Cookie 正常发送，不存在 panel 的 401 问题。
-- 脚本执行时调 `window.NoteAI.host.register({ id, views })`，注册后宿主把 `side-nav` 视图加进左侧导航。
-- 点击后宿主切到 `plugin:<插件 id>:<视图 id>` 状态，用 `render(container, ctx)` 渲染到宿主主区。
+两者唯一差别是**安装后是否自动开页签**：
 
-`ctx` 的成员：
+- `panel`：装完即自动开一个页签，用户立刻能看到。
+- `side-nav`：不自动开页签，等用户从插件中心卡片点「打开」，或由其他插件视图调 `host.openView()` 才开。
 
-| 成员 | 说明 |
-|---|---|
-| `pluginId` | 插件 id |
-| `api.fetch(path, init)` | 与 panel 的 `host.api.fetch` 同语义，自动加代理前缀 |
-| `currentSessionId()` | 当前会话 id |
-| `openSession(id)` | 切换会话 |
-| `toast(text)` | 轻提示 |
-| `settings` | 设置项当前值 |
-| `locale` | 界面语言 |
+所以选 `side-nav` 的合理理由只有一个：**你有界面，但不想在安装完成时抢占用户视野**。若没有这个诉求，直接选 `panel`。
 
-`side-nav` 的 `ctx` **没有** `composer.insert`。要往输入框插文本，只能让侧车走网关 `POST /plugin-bridge/v1/composer/insert`，或改用 `panel` 视图。
-
-`render` 同样可以返回清理函数。视图切换、插件被停用或被卸载时宿主会调用它并清空容器。
-
-> 注意：`side-nav` 运行在宿主页面内，**没有沙箱隔离**，能访问宿主 DOM 与全局变量。这是它与 `panel` 的本质区别，也意味着 `side-nav` 插件必须自己约束自己不越界。除非确有与宿主主区联动的需求，否则优先选 `panel`。
+> 早期版本曾把 `side-nav` 视图直接注入宿主页面、渲染在中间主区（无沙箱、同源）。该承载路径已不再承接任何入口，插件不应依赖它。**不要在代码里假设自己能访问宿主 DOM 或全局变量**，这类访问在隔离 iframe 内会失败。
 
 ### 6.3 `command` 视图
 
-只登记，不出现在左侧导航、右侧面板或任何菜单。当前宿主没有命令面板入口，因此**声明 `command` 不会产生任何可见效果**，属于预留能力。
+只登记，不出现在右侧面板或任何菜单。当前宿主没有命令面板入口，因此**声明 `command` 不会产生任何可见效果**，属于预留能力。
 
 ---
 
@@ -614,7 +617,7 @@ window.NoteAI.host.register({
 | `/plugin-bridge/v1/context` | GET | 无 | 宿主版本、插件 id、owner、语言、已授予的权限、数据目录、设置项 |
 | `/plugin-bridge/v1/sessions` | GET | `sessions.read` | 当前 owner 的会话摘要列表 |
 | `/plugin-bridge/v1/sessions/{id}/title` | GET | `sessions.read` | `{ title }` |
-| `/plugin-bridge/v1/sessions/{id}/messages` | GET | `sessions.read` | `{ messages }`；`limit` 查询参数，默认 40，上限 200 |
+| `/plugin-bridge/v1/sessions/{id}/messages` | GET | `sessions.read` | `{ messages, next_before, has_more }`；`limit` 默认 40、上限 200，`before` 为翻页游标 |
 | `/plugin-bridge/v1/sessions/{id}/topic` | GET | `sessions.read` | `{ topic_document }` |
 | `/plugin-bridge/v1/sessions/{id}/topic` | PUT | `topics.write` + 官方插件 | 写回主题文档；返回 `{ topic_document }`（含宿主盖章后的 `updated_at`） |
 | `/plugin-bridge/v1/composer/insert` | POST | `chat.composer` | 入队一条输入框注入；返回 202 `{ queued: true }` |
@@ -626,6 +629,11 @@ window.NoteAI.host.register({
 
 - `/context` **不需要任何权限**，用于插件启动时自检：确认自己被授予了哪些能力、数据目录在哪。建议侧车启动后第一件事就是调它。
 - 会话相关端点都强制校验 `sessions.read`，且只返回**当前 owner 的**会话；请求别人的会话 id 会返回 404 而不是 403，避免泄露「该会话存在」这一信息。
+- `/sessions/{id}/messages` 支持向更早方向翻页，用于读长会话的完整历史：
+  - 不传 `before` 时返回**最新的一页**，与旧版本行为完全一致（老插件无需改动）。
+  - `before` 是**含上界**的游标：只返回 `seq <= before` 的消息；非法值（非整数或负数）返回 400，不会静默回落，避免「以为翻页了其实拿到重复页」。
+  - 响应三键：`messages`（每项含 `seq` / `role` / `content` / `created_at`，按 `seq` 升序）、`next_before`（下一页游标，`has_more=false` 时为 0）、`has_more`（是否还有更早消息）。
+  - 取全量的写法：首屏不传 `before`，之后每次传上一次的 `next_before`，直到 `has_more=false`。`limit` 上限 200，数据全量存储，翻页即可取到第一条。
 - `/llm/complete` 的请求体：`{ messages: [{ role, content }], temperature, max_tokens }`。`role` 缺省按 `user`；`temperature <= 0` 时用 0.4；`max_tokens <= 0` 时回落到插件设置里的 `rewrite_max_tokens`（若存在）。
 - `PUT /sessions/{id}/topic` 的请求体就是一份完整的 `TopicDocument`。`updated_at` 由宿主盖章覆盖，插件传什么都会被忽略，避免文档时间线被写乱。非官方插件调用返回 403 `official plugin required`；官方插件缺 `topics.write` 也返回 403。写入成功后宿主会标记该 owner 的会话列表待刷新，前端下次轮询时重绘标题。
 - `POST /composer/insert` 的请求体：`{ text, mode, marker }`。`text` 去空白后不能为空（否则 400），`mode` 只接受 `append` / `prepend` / `replace_if_empty`（空值按 `append`，其它值 400）。成功返回 202 `{ queued: true }`，**仅代表入队**，前端轮询后才真正写进输入框。宿主不提供读取输入框内容的端点。
@@ -750,7 +758,7 @@ python3 tools/e2e_plugin_ui.py <宿主地址> <插件包路径>
 | FR-PLUGIN-07 | 所有网关调用都带 token 与插件 id；不伪造 owner 头 |
 | FR-PLUGIN-08 | 插件侧代码与日志里不出现任何模型密钥 |
 | FR-PLUGIN-09 | 清单 schema、权限、挂载点、版本下限全部合法 |
-| FR-PLUGIN-10 | 视图 `mount` 与实际承载方式一致：`panel` 出右侧面板、`side-nav` 出左侧导航、`command` 不出界面 |
+| FR-PLUGIN-10 | 视图 `mount` 与承载方式一致：`panel` / `side-nav` 都进右侧伪浏览器的隔离 iframe（`panel` 自动开页签、`side-nav` 按需开），`command` 不出界面 |
 | FR-PLUGIN-11 | 只声明六项白名单权限，且每项都在网关有对应端点；若声明 `topics.write`，确认自己是官方插件（否则会被静默丢弃） |
 | FR-PLUGIN-12 | 安装后默认无权限；撤销权限后侧车下次调用即 403；详情页能看到授予记录与调用记录 |
 | FR-PLUGIN-13 | 若用 `chat.composer`：只往输入框插文本，不试图读回内容；`marker` 与自己剔除历史段落的规则一致 |

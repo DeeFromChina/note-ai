@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -200,11 +201,24 @@ func (b *Bridge) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeBridgeJSON(w, http.StatusOK, map[string]any{"title": b.deps.Sessions.GetTitle(sessionID)})
 	case "messages":
 		limit := parseBridgeLimit(r.URL.Query().Get("limit"))
-		messages := b.deps.Sessions.LoadTail(sessionID, limit)
-		if messages == nil {
-			messages = []model.ChatMessage{}
+		before, err := parseBridgeBefore(r.URL.Query().Get("before"))
+		if err != nil {
+			writeBridgeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
-		writeBridgeJSON(w, http.StatusOK, map[string]any{"messages": messages})
+		records, nextBefore, hasMore, err := b.deps.Sessions.LoadPageSeq(sessionID, before, limit)
+		if err != nil {
+			writeBridgeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if records == nil {
+			records = []store.SeqMessage{}
+		}
+		writeBridgeJSON(w, http.StatusOK, map[string]any{
+			"messages":    records,
+			"next_before": nextBefore,
+			"has_more":    hasMore,
+		})
 	case "topic":
 		doc, err := b.deps.Topics.Load(owner, sessionID)
 		if err != nil {
@@ -453,6 +467,23 @@ func parseBridgeLimit(raw string) int {
 		return 200
 	}
 	return value
+}
+
+// parseBridgeBefore 解析翻页游标。缺省或空串表示「从最新往回取」。
+// 与 limit 的静默回落不同，游标写错会导致整页重复或漏读，故非法值直接报错。
+func parseBridgeBefore(raw string) (int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid before: %q", trimmed)
+	}
+	if value < 0 {
+		return 0, fmt.Errorf("invalid before: %q", trimmed)
+	}
+	return value, nil
 }
 
 func asInt(value any) int {

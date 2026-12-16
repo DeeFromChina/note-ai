@@ -122,6 +122,100 @@ func TestSessionStoreLoadRangeFollowsSeqCursor(t *testing.T) {
 	}
 }
 
+func TestSessionStoreLoadPageSeqPaginatesBackwards(t *testing.T) {
+	dir := t.TempDir()
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "local"
+	title := "翻页读取"
+	updatedAt := model.UTCNowISO()
+	messages := []model.ChatMessage{
+		{Role: "user", Content: "一", CreatedAt: "2026-12-14T10:00:00+00:00"},
+		{Role: "assistant", Content: "二", CreatedAt: "2026-12-14T10:00:01+00:00"},
+		{Role: "user", Content: "三", CreatedAt: "2026-12-14T10:00:02+00:00"},
+		{Role: "assistant", Content: "四", CreatedAt: "2026-12-14T10:00:03+00:00"},
+		{Role: "user", Content: "五", CreatedAt: "2026-12-14T10:00:04+00:00"},
+	}
+	if _, err := sessions.Save("session-page", messages, &title, &owner, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	first, nextBefore, hasMore, err := sessions.LoadPageSeq("session-page", 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 2 || first[0].Seq != 4 || first[1].Seq != 5 {
+		t.Fatalf("first page should be seq 4,5, got %+v", first)
+	}
+	if !hasMore || nextBefore != 3 {
+		t.Fatalf("first page cursor: hasMore=%v nextBefore=%d, want true/3", hasMore, nextBefore)
+	}
+
+	second, nextBefore, hasMore, err := sessions.LoadPageSeq("session-page", nextBefore, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 2 || second[0].Seq != 2 || second[1].Seq != 3 {
+		t.Fatalf("second page should be seq 2,3, got %+v", second)
+	}
+	if !hasMore || nextBefore != 1 {
+		t.Fatalf("second page cursor: hasMore=%v nextBefore=%d, want true/1", hasMore, nextBefore)
+	}
+
+	third, nextBefore, hasMore, err := sessions.LoadPageSeq("session-page", nextBefore, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third) != 1 || third[0].Seq != 1 {
+		t.Fatalf("third page should be seq 1, got %+v", third)
+	}
+	if hasMore || nextBefore != 0 {
+		t.Fatalf("last page cursor: hasMore=%v nextBefore=%d, want false/0", hasMore, nextBefore)
+	}
+
+	total := len(first) + len(second) + len(third)
+	if total != len(messages) {
+		t.Fatalf("paged total = %d, want %d", total, len(messages))
+	}
+}
+
+func TestSessionStoreLoadPageSeqKeepsMessageShape(t *testing.T) {
+	dir := t.TempDir()
+	sessions, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "local"
+	title := "结构对齐"
+	updatedAt := model.UTCNowISO()
+	messages := []model.ChatMessage{
+		{Role: "user", Content: "问题", CreatedAt: "2026-12-14T10:00:00+00:00"},
+		{Role: "assistant", Content: "回答", CreatedAt: "2026-12-14T10:00:01+00:00"},
+	}
+	if _, err := sessions.Save("session-shape", messages, &title, &owner, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	records, _, _, err := sessions.LoadPageSeq("session-shape", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _, _, err := sessions.LoadPage("session-shape", 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != len(plain) {
+		t.Fatalf("seq page len = %d, plain page len = %d", len(records), len(plain))
+	}
+	for index := range records {
+		if records[index].ToMessage() != plain[index] {
+			t.Errorf("message %d mismatch: seq=%+v plain=%+v", index, records[index], plain[index])
+		}
+	}
+}
+
 func TestSessionStoreLoadRangeUnknownSession(t *testing.T) {
 	dir := t.TempDir()
 	sessions, err := NewSessionStore(dir)

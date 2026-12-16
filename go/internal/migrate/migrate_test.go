@@ -1,4 +1,4 @@
-package main
+package migrate
 
 import (
 	"encoding/json"
@@ -202,7 +202,7 @@ func TestArchiveLegacyMovesOriginalsAndWritesManifest(t *testing.T) {
 		t.Fatalf("convert: %v", err)
 	}
 
-	if err := archiveLegacy(dataDir, []migratedFile{record}, "2026-12-01T00:00:00Z"); err != nil {
+	if err := archiveLegacy(dataDir, []FileResult{record}, "2026-12-01T00:00:00Z"); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 

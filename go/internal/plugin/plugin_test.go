@@ -632,6 +632,114 @@ func TestSupervisorStartsSidecarAndBridgeServesSessions(t *testing.T) {
 		}
 	})
 
+	t.Run("消息端点返回 seq 与翻页游标", func(t *testing.T) {
+		request, _ := http.NewRequest(http.MethodGet, baseURL+"/plugin-bridge/v1/sessions/session-1/messages", nil)
+		request.Header.Set("X-Plugin-Id", "note-ai.demo")
+		request.Header.Set("X-Plugin-Token", runtime.Token)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", response.StatusCode)
+		}
+		var payload struct {
+			Messages   []store.SeqMessage `json:"messages"`
+			NextBefore int64              `json:"next_before"`
+			HasMore    bool               `json:"has_more"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Messages) != 2 {
+			t.Fatalf("messages = %d, want 2", len(payload.Messages))
+		}
+		if payload.Messages[0].Seq != 1 || payload.Messages[1].Seq != 2 {
+			t.Errorf("seq should ascend from 1, got %+v", payload.Messages)
+		}
+		// 两条消息一次取完，没有更早的分页。
+		if payload.HasMore || payload.NextBefore != 0 {
+			t.Errorf("hasMore=%v nextBefore=%d, want false/0", payload.HasMore, payload.NextBefore)
+		}
+	})
+
+	t.Run("before 游标能取到更早的消息", func(t *testing.T) {
+		request, _ := http.NewRequest(http.MethodGet, baseURL+"/plugin-bridge/v1/sessions/session-1/messages?before=2&limit=1", nil)
+		request.Header.Set("X-Plugin-Id", "note-ai.demo")
+		request.Header.Set("X-Plugin-Token", runtime.Token)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", response.StatusCode)
+		}
+		var payload struct {
+			Messages   []store.SeqMessage `json:"messages"`
+			NextBefore int64              `json:"next_before"`
+			HasMore    bool               `json:"has_more"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		// before 是含上界：seq <= 2 中最新的一条是 seq 2。
+		if len(payload.Messages) != 1 || payload.Messages[0].Seq != 2 {
+			t.Fatalf("before=2 should yield seq 2, got %+v", payload.Messages)
+		}
+		// 还有 seq 1 未取，游标回退到 1。
+		if !payload.HasMore || payload.NextBefore != 1 {
+			t.Errorf("hasMore=%v nextBefore=%d, want true/1", payload.HasMore, payload.NextBefore)
+		}
+
+		next, _ := http.NewRequest(http.MethodGet, baseURL+"/plugin-bridge/v1/sessions/session-1/messages?before=1&limit=1", nil)
+		next.Header.Set("X-Plugin-Id", "note-ai.demo")
+		next.Header.Set("X-Plugin-Token", runtime.Token)
+		nextResponse, err := http.DefaultClient.Do(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer nextResponse.Body.Close()
+		if nextResponse.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", nextResponse.StatusCode)
+		}
+		var lastPage struct {
+			Messages   []store.SeqMessage `json:"messages"`
+			NextBefore int64              `json:"next_before"`
+			HasMore    bool               `json:"has_more"`
+		}
+		if err := json.NewDecoder(nextResponse.Body).Decode(&lastPage); err != nil {
+			t.Fatal(err)
+		}
+		if len(lastPage.Messages) != 1 || lastPage.Messages[0].Seq != 1 {
+			t.Fatalf("before=1 should yield seq 1, got %+v", lastPage.Messages)
+		}
+		if lastPage.HasMore || lastPage.NextBefore != 0 {
+			t.Errorf("hasMore=%v nextBefore=%d, want false/0", lastPage.HasMore, lastPage.NextBefore)
+		}
+	})
+
+	t.Run("before 非法返回 400", func(t *testing.T) {
+		for _, cursor := range []string{"abc", "-1"} {
+			request, _ := http.NewRequest(http.MethodGet, baseURL+"/plugin-bridge/v1/sessions/session-1/messages?before="+cursor, nil)
+			request.Header.Set("X-Plugin-Id", "note-ai.demo")
+			request.Header.Set("X-Plugin-Token", runtime.Token)
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := io.ReadAll(response.Body)
+			response.Body.Close()
+			if response.StatusCode != http.StatusBadRequest {
+				t.Errorf("before=%s status = %d, want 400", cursor, response.StatusCode)
+			}
+			if !strings.Contains(string(raw), "before") {
+				t.Errorf("before=%s body = %s", cursor, raw)
+			}
+		}
+	})
+
 	t.Run("撤销授权后运行中的侧车立即 403", func(t *testing.T) {
 		if _, err := registry.SetPermissions("note-ai.demo", []string{"llm.complete"}); err != nil {
 			t.Fatal(err)
@@ -1235,6 +1343,51 @@ func writeTestArchive(t *testing.T, files map[string]string) string {
 	return path
 }
 
+// TestRegistryRejectsGlobalScopeStylesheet 确认含裸选择器的插件包在安装期就被拒绝：
+// 这类样式一旦注入宿主文档，会直接改写宿主 chrome 的布局与可见性，必须挡在安装之前。
+func TestRegistryRejectsGlobalScopeStylesheet(t *testing.T) {
+	cases := []struct {
+		name  string
+		style string
+		want  error
+	}{
+		{"body", "body{display:none}", ErrStyleScope},
+		{"html", "html{font-size:20px}", ErrStyleScope},
+		{"universal", "*{margin:0}", ErrStyleScope},
+		{"root", ":root{--accent:#000}", ErrStyleScope},
+		{"scoped", ".np-plugin-root{display:flex}\n#note-ai-panel-root .x{color:red}", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := writeTestArchive(t, map[string]string{
+				"plugin.json": `{
+					"id": "note-ai.style-demo",
+					"name": "样式演示",
+					"version": "1.0.0",
+					"contributes": {"views": [{"id": "side-nav", "title": "样式演示", "entry": "web/index.html", "styles": ["web/style.css"]}]},
+					"runtime": {"entry": "bin/dummy"}
+				}`,
+				"web/style.css": tc.style,
+				"bin/dummy":     "#!/bin/sh\n",
+			})
+			registry, err := NewRegistry(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = registry.Install(archive, InstallOptions{Owner: "local"})
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("scoped stylesheet should install, got %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func installPluginWithTrust(t *testing.T, id, permissions, trust string) (*Registry, Installed) {
 	t.Helper()
 	manifest := `{
@@ -1345,6 +1498,21 @@ func TestReinstallDowngradeRevokesPrivileged(t *testing.T) {
 	}
 }
 
+func TestCatalogSignaturePayloadIncludesSortedPermissions(t *testing.T) {
+	entry := catalogEntry{
+		ID:             "note-ai.alpha",
+		Version:        "1.0.0",
+		DownloadSHA256: "ABC",
+		MinHostVersion: "0.1.0",
+		Permissions:    []string{"llm.complete", "sessions.read"},
+	}
+	payload := catalogSignaturePayload(entry)
+	want := "note-ai-plugin-catalog-v1\nnote-ai.alpha\n1.0.0\nabc\n0.1.0\nllm.complete,sessions.read"
+	if payload != want {
+		t.Fatalf("payload = %q, want %q", payload, want)
+	}
+}
+
 // newTestSigningKey 生成一对 ed25519 密钥，公钥按宿主要求的 base64 形式返回。
 func newTestSigningKey(t *testing.T) (string, ed25519.PrivateKey) {
 	t.Helper()
@@ -1366,7 +1534,7 @@ func signCatalogEntry(t *testing.T, privateKey ed25519.PrivateKey, entry catalog
 func newCatalogServer(t *testing.T, entry catalogEntry) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/catalog" {
+		if r.URL.Path != "/api/plugins/catalog" {
 			http.NotFound(w, r)
 			return
 		}
@@ -1390,6 +1558,99 @@ func newCenterAPI(t *testing.T, centerURL, publicKey string) (*Registry, *API) {
 	}
 	api.SetPluginCenterPubKey(publicKey)
 	return registry, api
+}
+
+func TestCenterUploadForwardsMultipart(t *testing.T) {
+	var gotPath, gotToken, gotContentType string
+	gotFields := map[string]string{}
+	centerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotToken = r.Header.Get("X-Plugin-Token")
+		gotContentType = r.Header.Get("Content-Type")
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			t.Errorf("center parse multipart: %v", err)
+			return
+		}
+		for _, name := range []string{"plugin_id", "name", "version", "download_url", "download_sha256", "description"} {
+			gotFields[name] = r.FormValue(name)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": 42, "status": "pending"})
+	}))
+	defer centerServer.Close()
+
+	_, api := newCenterAPI(t, centerServer.URL, "")
+	api.SetPluginCenterSubmitToken("dev-plugin-token")
+
+	fields := map[string]string{
+		"plugin_id":       "com.example.upload",
+		"name":            "上传插件",
+		"version":         "1.0.0",
+		"download_url":    "https://example.com/plugin.nap",
+		"download_sha256": "03ba204e50d126e4674c005e04d82e84c21366780af1f43bd54a37816b6ab340",
+		"description":     "演示插件",
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for name, value := range fields {
+		if err := writer.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugin-center/upload", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	recorder := newRecorder()
+	api.handleCenterUpload(recorder, request)
+
+	if recorder.status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.status, recorder.body)
+	}
+	if gotPath != "/api/plugins/submit" {
+		t.Errorf("center path = %q, want /api/plugins/submit", gotPath)
+	}
+	if gotToken != "dev-plugin-token" {
+		t.Errorf("center token = %q, want dev-plugin-token", gotToken)
+	}
+	for name, want := range fields {
+		if gotFields[name] != want {
+			t.Errorf("center field %s = %q, want %q", name, gotFields[name], want)
+		}
+	}
+	if !bytes.Contains(recorder.body, []byte(`"status":"pending"`)) {
+		t.Errorf("response body = %s, want passthrough JSON with status", recorder.body)
+	}
+	if gotContentType == "" || !strings.HasPrefix(gotContentType, "multipart/form-data") {
+		t.Errorf("center content-type = %q, want multipart/form-data", gotContentType)
+	}
+}
+
+func TestCenterUploadRequiresCenterConfig(t *testing.T) {
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(registry, "1.0.0")
+	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("name", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := http.NewRequest(http.MethodPost, "/api/plugin-center/upload", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	recorder := newRecorder()
+	api.handleCenterUpload(recorder, request)
+
+	if recorder.status != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", recorder.status)
+	}
 }
 
 func TestCenterInstallRejectsManifestIDMismatch(t *testing.T) {

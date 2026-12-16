@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,8 +28,11 @@ type API struct {
 	// centerPubKey 是校验中心目录签名的 ed25519 公钥（base64）。
 	// 为空时中心安装一律拒绝：没有公钥就无法证明条目出自中心。
 	centerPubKey string
-	client       *http.Client
-	audit        *AuditLog
+	// centerSubmitToken 是提交插件到中心时的鉴权令牌，作为 X-Plugin-Token 请求头
+	// 由宿主服务端添加，不暴露给浏览器。
+	centerSubmitToken string
+	client            *http.Client
+	audit             *AuditLog
 }
 
 func NewAPI(registry *Registry, sup *Supervisor, owner func(*http.Request) string) *API {
@@ -68,6 +72,11 @@ func (a *API) SetPluginCenterPubKey(publicKey string) {
 	a.centerPubKey = strings.TrimSpace(publicKey)
 }
 
+// SetPluginCenterSubmitToken 设置提交插件到中心时的鉴权令牌（X-Plugin-Token 请求头）。
+func (a *API) SetPluginCenterSubmitToken(token string) {
+	a.centerSubmitToken = strings.TrimSpace(token)
+}
+
 // validateCenterURL 校验插件中心地址：必须是 http/https，且 http 只允许回环地址。
 func validateCenterURL(raw string) error {
 	parsed, err := url.Parse(raw)
@@ -100,6 +109,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/plugins", a.handlePlugins)
 	mux.HandleFunc("/api/plugins/", a.handlePlugin)
 	mux.HandleFunc("/api/plugin-center/catalog", a.handleCatalog)
+	mux.HandleFunc("/api/plugin-center/upload", a.handleCenterUpload)
 }
 
 // pluginView 是返回给前端的插件视图，把清单与运行态合并成前端可直接消费的结构。
@@ -397,8 +407,8 @@ type catalogEntry struct {
 	DownloadSHA256 string   `json:"download_sha256"`
 	MinHostVersion string   `json:"min_host_version"`
 	PublishedAt    string   `json:"published_at,omitempty"`
-	// Signature 是中心用 ed25519 私钥对 id / version / download_sha256 / min_host_version
-	// 四项的签名（base64）。缺签名或验签失败一律拒绝安装。
+	// Signature 是中心用 ed25519 私钥对 id / version / download_sha256 / min_host_version /
+	// permissions 的签名（base64）。缺签名或验签失败一律拒绝安装。
 	Signature string `json:"signature,omitempty"`
 }
 
@@ -411,7 +421,8 @@ func (a *API) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		writeBridgeError(w, http.StatusServiceUnavailable, "plugin center is not configured")
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.centerURL+"/api/catalog", nil)
+	// 现阶段只对接免费插件：目录按 pricing=free 过滤，付费/授权模型后续再接。
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.centerURL+"/api/plugins/catalog?pricing=free", nil)
 	if err != nil {
 		writeBridgeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -436,6 +447,61 @@ func (a *API) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugins": nonNil(payload.Plugins)})
 }
 
+// handleCenterUpload 把前端「上传插件」表单原样转发到插件中心的上传接口
+// POST /api/plugins/submit，并在服务端追加 X-Plugin-Token 鉴权头（不暴露给浏览器）。
+// multipart 请求体与 Content-Type 原样透传，中心的响应（状态码 + JSON）原样回给前端。
+func (a *API) handleCenterUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if a.centerURL == "" {
+		writeBridgeError(w, http.StatusServiceUnavailable, "plugin center is not configured")
+		return
+	}
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		writeBridgeError(w, http.StatusBadRequest, "multipart/form-data is required")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "invalid upload: "+err.Error())
+		return
+	}
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, a.centerURL+"/api/plugins/submit", bytes.NewReader(body))
+	if err != nil {
+		writeBridgeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	request.Header.Set("Content-Type", r.Header.Get("Content-Type"))
+	if a.centerSubmitToken != "" {
+		request.Header.Set("X-Plugin-Token", a.centerSubmitToken)
+	}
+	response, err := a.client.Do(request)
+	if err != nil {
+		writeBridgeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		writeBridgeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		detail := strings.TrimSpace(string(responseBody))
+		if len(detail) > 200 {
+			detail = detail[:200]
+		}
+		writeBridgeError(w, http.StatusBadGateway, fmt.Sprintf("plugin center returned HTTP %d: %s", response.StatusCode, detail))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, _ = w.Write(responseBody)
+}
+
 // handleInstallFromCenter 处理「从插件中心安装」。
 // 与自定义地址的区别是：下载地址与摘要都由中心给出，宿主强制校验摘要，
 // 通过后标记为 verified，前端不必再提示未知来源。
@@ -450,7 +516,7 @@ func (a *API) handleInstallFromCenter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.centerURL+"/api/catalog", nil)
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, a.centerURL+"/api/plugins/catalog?pricing=free", nil)
 	if err != nil {
 		writeBridgeError(w, http.StatusInternalServerError, err.Error())
 		return

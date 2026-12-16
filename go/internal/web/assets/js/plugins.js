@@ -11,6 +11,14 @@ const pluginRuntime = {
   panelAutoOpened: false,
   panelRenderToken: 0,
   panelSeenIds: [],
+  // 插件列表是否已取回：插件中心在拿到数据前不渲染，
+  // 否则会先画一次空态、再画一次真实内容，两次 srcdoc 赋值容易触发浏览器丢弃后一次。
+  pluginsLoaded: false,
+  // srcdoc 写入串行化：写入进行中只记录「最新一份」，等当前文档 load 后再补写。
+  panelPendingSrcdoc: null,
+  panelFrameWriting: false,
+  panelFrameHtml: null,
+  panelFrameTimer: 0,
 };
 
 function pluginApiFetch(pluginId, path, init = {}) {
@@ -39,6 +47,9 @@ function installPluginHost() {
       if (pluginRuntime.installed.length) {
         renderPluginNav();
         syncPluginViews();
+        // 视图注册成功后插件中心的「打开」按钮才会出现，
+        // 这里主动重绘一次，避免面板停留在脚本加载前的旧快照。
+        if (typeof renderPanelFrame === "function") renderPanelFrame();
       }
     },
   };
@@ -50,6 +61,7 @@ async function refreshPlugins() {
     if (!response.ok) return;
     const payload = await response.json();
     pluginRuntime.installed = payload.plugins || [];
+    pluginRuntime.pluginsLoaded = true;
     prunePluginRegistrations();
     await loadPluginAssets();
     renderPluginNav();
@@ -58,6 +70,8 @@ async function refreshPlugins() {
     renderPanelFrame();
   } catch (error) {
     // 插件系统不可用时不影响宿主基础功能
+    pluginRuntime.pluginsLoaded = true;
+    renderPanelFrame();
   }
 }
 
@@ -98,43 +112,14 @@ function prunePluginRegistrations() {
   syncPluginPanel();
 }
 
+// loadPluginAssets 只负责「哪些插件的资源该进宿主文档」，而当前答案是「一个都不该进」：
+// 所有插件视图都改由右侧伪浏览器在隔离 iframe 内承载（见 plugins-panel.js 的 panelPageShell），
+// 宿主文档里已没有任何位置需要插件的样式或入口脚本。
+// 历史实现会把 side-nav 视图的 style.css 注入 document.head、把 entry 注入 document.body，
+// 这等于让插件 CSS 与宿主样式同处一个作用域：插件写裸 header / body / * / :root 就能改写宿主外观，
+// 且插件脚本直接在宿主上下文执行。宿主页面不被插件影响的前提，是这条注入链根本不存在。
 async function loadPluginAssets() {
-  for (const plugin of pluginRuntime.installed) {
-    if (!plugin.enabled) continue;
-    for (const view of plugin.views || []) {
-      // panel 视图的资源加载在右侧面板的隔离 iframe 内进行，不进宿主文档。
-      if ((view.mount || "side-nav") !== "side-nav") continue;
-      for (const style of view.styles || []) {
-        const key = `${plugin.id}:${style}`;
-        if (pluginRuntime.loaded.has(key)) continue;
-        const link = document.createElement("link");
-        link.rel = "stylesheet";
-        link.href = pluginAssetUrl(plugin.id, style);
-        document.head.appendChild(link);
-        pluginRuntime.loaded.add(key);
-      }
-    }
-    for (const view of plugin.views || []) {
-      if (!view.entry) continue;
-      // panel 视图的入口脚本只在隔离 iframe 内执行，避免插件代码进入宿主上下文。
-      if ((view.mount || "side-nav") !== "side-nav") continue;
-      const key = `${plugin.id}:${view.entry}`;
-      if (pluginRuntime.loaded.has(key)) continue;
-      await loadPluginScript(pluginAssetUrl(plugin.id, view.entry));
-      pluginRuntime.loaded.add(key);
-    }
-  }
-}
-
-function loadPluginScript(url) {
-  return new Promise((resolve) => {
-    const script = document.createElement("script");
-    script.src = url;
-    script.async = false;
-    script.onload = () => resolve();
-    script.onerror = () => resolve();
-    document.body.appendChild(script);
-  });
+  return;
 }
 
 function enabledPluginIds() {
@@ -210,8 +195,17 @@ function pluginViewHost() {
   host.id = "plugin-view-host";
   host.className = "plugin-view-host";
   host.hidden = true;
+  // 插件视图要占据主区域，必须排在插件面板之前，
+  // 直接 append 会落到面板右侧，与对话列形成左右颠倒的错位布局。
   const stack = document.querySelector(".main-stack");
-  if (stack) stack.appendChild(host);
+  if (stack) {
+    const browser = document.getElementById("plugin-browser");
+    if (browser && browser.parentElement === stack) {
+      stack.insertBefore(host, browser);
+    } else {
+      stack.appendChild(host);
+    }
+  }
   return host;
 }
 

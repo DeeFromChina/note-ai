@@ -23,6 +23,7 @@ import (
 	"noteai/internal/config"
 	"noteai/internal/dataformat"
 	"noteai/internal/deepseek"
+	"noteai/internal/migrate"
 	"noteai/internal/store"
 	"noteai/internal/version"
 	"noteai/internal/web"
@@ -161,16 +162,9 @@ func ensureDataFormat(dataDir string) error {
 		return nil
 	}
 
-	if dataformat.HasLegacySessions(dataDir) {
-		return fmt.Errorf(
-			"检测到 %s 的旧版会话数据（sessions 目录下的 .json 文件），当前版本已切换到新存储格式，需要先完成一次性迁移。\n"+
-				"请关闭本程序后执行：%s %s -data %q\n"+
-				"迁移会先转换并逐条校验，全部通过后才会归档原始文件；确认无误后可再执行 %s -purge 清理归档。",
-			dataformat.Describe(marker.Schema),
-			dataformat.ToolFor(marker.Schema), dataformat.LegacyToolVersion,
-			dataDir,
-			dataformat.ToolFor(marker.Schema),
-		)
+	// schema 1（v0.2.0 及更早）或未写标记但存在旧会话文件时，自动迁移；失败回退到手动提示。
+	if (ok && marker.Schema <= dataformat.LegacySchema) || (!ok && dataformat.HasLegacySessions(dataDir)) {
+		return migrateAutomatically(dataDir)
 	}
 
 	if ok {
@@ -186,6 +180,22 @@ func ensureDataFormat(dataDir string) error {
 	}); err != nil {
 		return fmt.Errorf("初始化数据格式标记失败: %w", err)
 	}
+	return nil
+}
+
+// migrateAutomatically 在主程序启动阶段自动完成 schema 1 → 2 迁移。
+// 迁移工具采用「先转换校验、全部通过后归档、失败不删原始文件」的流程，无静默损坏风险；
+// 失败时返回手动迁移指引，原始数据保持不动。
+func migrateAutomatically(dataDir string) error {
+	result, err := migrate.Run(dataDir, migrate.Options{})
+	if err != nil {
+		return fmt.Errorf(
+			"自动迁移旧版数据失败：%v\n"+
+				"原始文件保持未改动，请关闭程序后手动执行：%s %s -data %q",
+			err, dataformat.LegacyToolName, dataformat.LegacyToolVersion, dataDir,
+		)
+	}
+	log.Printf("已自动迁移旧版数据：%d 个会话、%d 个主题文档", result.SessionsMigrated, result.TopicsMigrated)
 	return nil
 }
 

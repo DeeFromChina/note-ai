@@ -55,65 +55,114 @@ function panelCenterSignatureOf() {
         (plugin.views || [])
           .map((view) => `${view.id}:${view.mount || "side-nav"}`)
           .join(","),
+        (pluginRuntime.views || [])
+          .filter((view) => view.pluginId === plugin.id)
+          .map((view) => `${view.id}:${view.mount || "side-nav"}`)
+          .join(","),
       ].join("|")
     )
     .join(";");
 }
 
+// panelCenterIcons 是插件中心卡片用到的内联 SVG 图标（fill/stroke 均用 currentColor），
+// 不引入图标库、不使用 emoji，颜色随 CSS 变量与 .st / .icon-btn 的颜色类变化。
+const panelCenterIcons = {
+  "dot-filled": '<circle cx="4" cy="4" r="3" fill="currentColor" stroke="none"/>',
+  "dot-hollow": '<circle cx="4" cy="4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  "warn": '<path d="M4 1 7.5 7h-7L4 1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><line x1="4" y1="3.4" x2="4" y2="5.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="4" cy="6.2" r="0.6" fill="currentColor" stroke="none"/>',
+  "info": '<circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 6v3M6 3.4v.01" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  "power": '<path d="M6 1.8v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M3.4 3.4a3.7 3.7 0 1 0 5.2 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  "play": '<path d="M3.4 2.3 9 6l-5.6 3.7V2.3Z" fill="currentColor" stroke="none"/>',
+  "stop": '<rect x="2.7" y="2.7" width="6.6" height="6.6" rx="1.2" fill="currentColor" stroke="none"/>',
+  "trash": '<path d="M2.5 3.5h7M4.8 3.5V2.3a1 1 0 0 1 1-1h0.4a1 1 0 0 1 1 1v1.2M3.3 3.5l0.4 6a1 1 0 0 0 1 0.9h2.6a1 1 0 0 0 1-0.9l0.4-6M5.2 5.2v2.8M6.8 5.2v2.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  "key": '<circle cx="4.6" cy="4.6" r="2.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 6.2 10 10M8.7 8.7l1.1 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  "open": '<path d="M5 3H2.8a0.8 0.8 0 0 0-0.8 0.8v5.4a0.8 0.8 0 0 0 0.8 0.8h5.4a0.8 0.8 0 0 0 0.8-0.8V6M7 3h3v3M10 3 5.5 7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+};
+
+const panelCenterIconViewBox = {
+  "dot-filled": "0 0 8 8",
+  "dot-hollow": "0 0 8 8",
+  "warn": "0 0 8 8",
+  "info": "0 0 12 12",
+  "power": "0 0 12 12",
+  "play": "0 0 12 12",
+  "stop": "0 0 12 12",
+  "trash": "0 0 12 12",
+  "key": "0 0 12 12",
+  "open": "0 0 12 12",
+};
+
+function panelCenterIcon(name, size = 12) {
+  return `<svg viewBox="${panelCenterIconViewBox[name]}" width="${size}" height="${size}" aria-hidden="true">${panelCenterIcons[name]}</svg>`;
+}
+
+// panelCenterStatus 把状态压成「图标 + 颜色」元素，每种状态带 title 与 aria-label，
+// 颜色不作为唯一识别手段。绿=已启用、灰=已停用、蓝=运行中、橙=来源未验证。
+function panelCenterStatus(plugin) {
+  const items = [];
+  if (plugin.enabled) {
+    items.push(`<span class="st st-enabled" title="已启用" aria-label="已启用" role="img">${panelCenterIcon("dot-filled", 8)}</span>`);
+  } else {
+    items.push(`<span class="st st-disabled" title="已停用" aria-label="已停用" role="img">${panelCenterIcon("dot-hollow", 8)}</span>`);
+  }
+  if (plugin.running) {
+    items.push(`<span class="st st-running" title="运行中" aria-label="运行中" role="img">${panelCenterIcon("dot-filled", 8)}</span>`);
+  }
+  if (plugin.trust === "unverified") {
+    items.push(`<span class="st st-unverified" title="来源未验证" aria-label="来源未验证" role="img">${panelCenterIcon("warn", 12)}</span>`);
+  }
+  return items.join("");
+}
+
+// panelCenterManageButton 生成纯图标管理按钮，label 仅作为 title/aria-label，不进可见文字。
+function panelCenterManageButton(action, label, iconName, colorCls, plugin) {
+  return `<button class="icon-btn ${colorCls}" type="button"
+    data-center-action="${action}"
+    data-center-plugin="${escapeHtml(plugin.id)}"
+    title="${label}" aria-label="${label}">${panelCenterIcon(iconName)}</button>`;
+}
+
 function panelCenterCard(plugin) {
-  // 卡片的「打开」按钮只列宿主当前真正可用的入口：panel 视图开右侧页签，
-  // side-nav 视图切到宿主对应页面，权限不足或已停用的插件不出现按钮。
-  const panelEntries = pluginViewsForPanel().filter((item) => item.pluginId === plugin.id);
-  const navEntries = pluginViewsForNav().filter((view) => view.pluginId === plugin.id);
-  const tags = [
-    plugin.enabled
-      ? '<span class="tag tag-ok">已启用</span>'
-      : '<span class="tag tag-muted">已停用</span>',
-  ];
-  if (plugin.running) tags.push('<span class="tag tag-accent">运行中</span>');
-  if (plugin.trust === "unverified") tags.push('<span class="tag tag-warn">来源未验证</span>');
+  // 卡片的「打开」按钮只列右侧伪浏览器真正能承载的视图：只要有 entry 且权限满足就出现。
+  // 「打开」不再区分 mount，统一开右侧页签，所以这里只需一份清单，不会出现重复按钮。
+  const openableEntries = pluginViewsOpenableInPanel().filter((item) => item.pluginId === plugin.id);
+  const status = panelCenterStatus(plugin);
   const buttons = [];
-  for (const entry of panelEntries) {
+  for (const entry of openableEntries) {
     buttons.push(
       `<button class="btn btn-primary" type="button"
         data-center-open="${escapeHtml(plugin.id)}"
-        data-center-view="${escapeHtml(entry.view.id)}">打开 ${escapeHtml(entry.view.title || entry.view.id)}</button>`
-    );
-  }
-  for (const view of navEntries) {
-    buttons.push(
-      `<button class="btn${panelEntries.length ? "" : " btn-primary"}" type="button"
-        data-center-open="${escapeHtml(plugin.id)}"
-        data-center-view="${escapeHtml(view.id)}">打开 ${escapeHtml(view.title || view.id)}</button>`
+        data-center-view="${escapeHtml(entry.view.id)}">${panelCenterIcon("open")} 打开</button>`
     );
   }
   const actions = buttons.length
     ? buttons.join("")
     : plugin.enabled
-      ? '<span class="tag tag-muted">缺少权限，无可用入口</span>'
-      : '<span class="tag tag-muted">启用后可打开</span>';
+      ? `<button class="btn" type="button"
+        data-center-action="grant"
+        data-center-plugin="${escapeHtml(plugin.id)}">${panelCenterIcon("key")} 去授权</button>`
+      : '<span class="hint">启用后可打开</span>';
   const manage = [
-    { action: "detail", label: "详情" },
-    { action: "toggle", label: plugin.enabled ? "停用" : "启用" },
-    { action: "run", label: plugin.running ? "停止" : "启动" },
-    { action: "uninstall", label: "卸载" },
+    { action: "detail", label: "详情", icon: "info", cls: "" },
+    { action: "toggle", label: plugin.enabled ? "停用" : "启用", icon: "power", cls: plugin.enabled ? "warm" : "ok" },
+    { action: "run", label: plugin.running ? "停止" : "启动", icon: plugin.running ? "stop" : "play", cls: plugin.running ? "warm" : "ok" },
+    { action: "uninstall", label: "卸载", icon: "trash", cls: "danger" },
   ]
-    .map(
-      (item) => `<button class="btn btn-ghost" type="button"
-        data-center-action="${item.action}"
-        data-center-plugin="${escapeHtml(plugin.id)}">${item.label}</button>`
-    )
+    .map((item) => panelCenterManageButton(item.action, item.label, item.icon, item.cls, plugin))
     .join("");
   return `
     <article class="card" data-center-plugin-id="${escapeHtml(plugin.id)}">
       <div class="card-top">
         <strong>${escapeHtml(plugin.name || plugin.id)}</strong>
+        <span class="st-row">${status}</span>
         <span class="ver">v${escapeHtml(plugin.version || "0.0.0")}</span>
       </div>
-      <div class="tags">${tags.join("")}</div>
       <p>${escapeHtml(plugin.summary || "暂无简介")}</p>
-      <div class="card-actions">${actions}</div>
-      <div class="card-manage">${manage}</div>
+      <div class="card-actions">
+        <span class="action-main">${actions}</span>
+        <span class="grow"></span>
+        ${manage}
+      </div>
     </article>`;
 }
 
@@ -128,7 +177,7 @@ function panelCenterShell() {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <style>
-:root{--accent:${PANEL_ACCENT};--text:#1f2229;--muted:#8a9099;--line:#e6e8eb;--soft:#f7f8fa}
+:root{--accent:${PANEL_ACCENT};--accent-strong:#3d5bf0;--text:#1f2229;--muted:#8a9099;--line:#e6e8eb;--soft:#f7f8fa}
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);background:#fff;font-size:13px;-webkit-font-smoothing:antialiased}
 header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
@@ -139,25 +188,36 @@ header .grow{flex:1}
 .btn{padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer;font-size:12px;color:inherit}
 .btn:hover{background:var(--soft)}
 .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-primary:hover{background:var(--accent-strong);border-color:var(--accent-strong)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn-ghost{color:var(--muted)}
 main{padding:16px 18px 24px;display:grid;gap:10px}
 .block-head{display:flex;align-items:center;gap:8px;margin-bottom:2px}
 .block-head h3{margin:0;font-size:12.5px;font-weight:600}
 .block-head .count{font-size:11px;color:var(--muted)}
-.card{border:1px solid var(--line);border-radius:10px;padding:11px 13px;background:#fff;display:grid;gap:7px}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 13px;background:#fff;display:grid;gap:6px}
 .card-top{display:flex;align-items:center;gap:8px}
 .card-top strong{font-size:12.5px;font-weight:500;flex:1;min-width:0}
 .card-top .ver{font-size:10.5px;color:var(--muted)}
-.tags{display:flex;flex-wrap:wrap;gap:6px}
+.st-row{display:inline-flex;align-items:center;gap:5px}
+.st{display:inline-flex;align-items:center;justify-content:center;line-height:0}
+.st-enabled{color:#0f7b4f}
+.st-disabled{color:var(--muted)}
+.st-running{color:#2f6fed}
+.st-unverified{color:#b7791f}
 .card p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.7}
-.card-actions{display:flex;flex-wrap:wrap;gap:8px}
-.card-manage{display:flex;flex-wrap:wrap;gap:8px;padding-top:7px;border-top:1px solid var(--soft)}
-.tag{font-size:10.5px;padding:1px 7px;border-radius:999px;white-space:nowrap;border:1px solid transparent}
-.tag-ok{color:#0f7b4f;background:#e9f7ef;border-color:rgba(15,123,79,.2)}
-.tag-warn{color:#b7791f;background:#fff7e6;border-color:rgba(183,121,31,.22)}
-.tag-accent{color:var(--accent);background:#f2f4ff;border-color:rgba(77,107,254,.2)}
-.tag-muted{color:var(--muted);background:var(--soft);border-color:var(--line)}
+.card-actions{display:flex;align-items:center;gap:7px}
+.card-actions .action-main{display:inline-flex;flex-wrap:wrap;gap:7px}
+.card-actions .grow{flex:1}
+.hint{font-size:11px;color:var(--muted)}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:7px;border:1px solid var(--line);background:#fff;cursor:pointer;color:var(--muted)}
+.icon-btn:hover{background:var(--soft)}
+.icon-btn.ok{color:#0f7b4f;border-color:rgba(15,123,79,.25)}
+.icon-btn.ok:hover{background:#e9f7ef}
+.icon-btn.warm{color:#b7791f;border-color:rgba(183,121,31,.25)}
+.icon-btn.warm:hover{background:#fff7e6}
+.icon-btn.danger{color:#c0392b;border-color:rgba(192,57,43,.25)}
+.icon-btn.danger:hover{background:#fdf2f0}
 .empty{margin:8px 0;font-size:12px;color:var(--muted);line-height:1.8}
 footer{padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);line-height:1.8}
 </style></head>

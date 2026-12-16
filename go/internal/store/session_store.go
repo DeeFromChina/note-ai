@@ -74,10 +74,10 @@ type segmentLine struct {
 }
 
 type SeqMessage struct {
-	Seq       int64
-	Role      string
-	Content   string
-	CreatedAt string
+	Seq       int64  `json:"seq"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	CreatedAt string `json:"created_at"`
 }
 
 func (m SeqMessage) ToMessage() model.ChatMessage {
@@ -358,6 +358,20 @@ func (s *SessionStore) MessageCount(sessionID string) int {
 }
 
 func (s *SessionStore) LoadPage(sessionID string, beforeSeq int64, limit int) ([]model.ChatMessage, int64, bool, error) {
+	records, nextBefore, hasMore, err := s.LoadPageSeq(sessionID, beforeSeq, limit)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	messages := make([]model.ChatMessage, len(records))
+	for index := range records {
+		messages[index] = records[index].ToMessage()
+	}
+	return messages, nextBefore, hasMore, nil
+}
+
+// LoadPageSeq 与 LoadPage 语义一致，但保留每条消息的 seq。
+// 网关翻页需要 seq 作为精确检查点，Web 侧不需要，故单独提供而不改 ChatMessage。
+func (s *SessionStore) LoadPageSeq(sessionID string, beforeSeq int64, limit int) ([]SeqMessage, int64, bool, error) {
 	valid, err := ValidateSessionID(sessionID)
 	if err != nil {
 		return nil, 0, false, err
@@ -393,9 +407,15 @@ func (s *SessionStore) LoadPage(sessionID string, beforeSeq int64, limit int) ([
 		}
 	}
 
-	messages := make([]model.ChatMessage, len(collected))
+	records := make([]SeqMessage, len(collected))
 	for index := range collected {
-		messages[len(collected)-1-index] = collected[index].toMessage()
+		line := collected[index]
+		records[len(collected)-1-index] = SeqMessage{
+			Seq:       line.Seq,
+			Role:      line.Role,
+			Content:   line.Content,
+			CreatedAt: line.CreatedAt,
+		}
 	}
 
 	oldest := int64(0)
@@ -407,7 +427,7 @@ func (s *SessionStore) LoadPage(sessionID string, beforeSeq int64, limit int) ([
 	if hasMore {
 		nextBefore = oldest - 1
 	}
-	return messages, nextBefore, hasMore, nil
+	return records, nextBefore, hasMore, nil
 }
 
 func (s *SessionStore) LoadRange(sessionID string, afterSeq int64, limit int) ([]SeqMessage, error) {

@@ -264,7 +264,7 @@ function closePluginModal() {
   elements.pluginModalBody.innerHTML = "";
 }
 
-// 安装完成后先让用户确认插件申请的能力，取消勾选即不授予对应权限。
+// 安装完成后先让用户确认插件申请的能力，默认不授予，勾选即授予对应权限。
 function openPluginConsent(pluginId) {
   const plugin = findPlugin(pluginId);
   if (!plugin || !elements.pluginModal) return false;
@@ -272,8 +272,8 @@ function openPluginConsent(pluginId) {
   if (!permissions.length) return false;
   elements.pluginModalTitle.textContent = `授权确认 · ${plugin.name}`;
   elements.pluginModalBody.innerHTML = `
-    <p class="modal-hint">「${escapeHtml(plugin.name)}」申请以下宿主能力。默认全部不授权，请按需勾选；未授予的能力调用会被宿主拒绝。</p>
-    ${pluginPermissionsForm(plugin)}
+    <p class="modal-hint">「${escapeHtml(plugin.name)}」申请以下宿主能力。默认不授予，请勾选需要的权限；未授予的能力调用会被宿主拒绝。</p>
+    ${pluginPermissionsForm(plugin, { checkedByDefault: false })}
     <div class="modal-actions">
       <button class="modal-secondary" id="plugin-consent-later" type="button">稍后设置</button>
       <button class="modal-primary" id="plugin-consent-save" type="button">确认授权</button>
@@ -383,6 +383,7 @@ function switchPluginInstallMode(mode) {
     pane.hidden = pane.dataset.installPane !== mode;
   }
   if (mode === "center") loadPluginCatalog();
+  if (mode === "upload") prefillUploadDefaults();
 }
 
 async function loadPluginCatalog() {
@@ -478,7 +479,154 @@ async function installPluginFromFile(file) {
   }
 }
 
+function pluginUploadField(key) {
+  const el = elements[key];
+  return ((el && el.value) || "").trim();
+}
+
+// 插件 ID 是否已被用户手动编辑过：为 true 后，名称变更不再自动覆盖 ID。
+let pluginIdTouched = false;
+
+// 由插件名称生成小写 slug 作为 ID 候选。
+// 宿主对插件 id 的约束是 ^[a-z0-9]([a-z0-9._-]{0,62})[a-z0-9]$，这里只产出 [a-z0-9-]。
+function suggestPluginId(name) {
+  const slug = (name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (slug.length < 2) return "";
+  const trimmed = slug.slice(0, 64).replace(/-+$/, "");
+  return trimmed.length < 2 ? "" : trimmed;
+}
+
+async function submitPluginToCenter() {
+  const name = pluginUploadField("pluginUploadName");
+  const id = pluginUploadField("pluginUploadId");
+  const version = pluginUploadField("pluginUploadVersion");
+  const file = elements.pluginUploadPackage && elements.pluginUploadPackage.files && elements.pluginUploadPackage.files[0];
+  if (!name || !id || !version || !file) {
+    toast("请填写插件 ID、名称、版本并选择安装包");
+    return;
+  }
+  if (file.size > 50 * 1024 * 1024) {
+    toast("安装包超过 50MB 上限");
+    return;
+  }
+  const form = new FormData();
+  form.append("plugin_id", id);
+  form.append("name", name);
+  form.append("version", version);
+  form.append("package", file);
+  form.append("source", "hosted");
+  const optionalFields = {
+    description: "pluginUploadDescription",
+    author: "pluginUploadAuthor",
+    author_url: "pluginUploadAuthorUrl",
+    min_host_version: "pluginUploadMinHostVersion",
+    price: "pluginUploadPrice",
+  };
+  for (const [field, key] of Object.entries(optionalFields)) {
+    const value = pluginUploadField(key);
+    if (value) form.append(field, value);
+  }
+  const pricing = pluginUploadField("pluginUploadPricing");
+  if (pricing) form.append("pricing", pricing);
+  const deviceLimit = pluginUploadField("pluginUploadDeviceLimit");
+  if (deviceLimit) form.append("device_limit", deviceLimit);
+  const permissions = selectedUploadPermissions();
+  if (permissions) form.append("permissions", permissions);
+  toast("正在提交插件...");
+  try {
+    const response = await apiFetch("/api/plugin-center/upload", { method: "POST", body: form });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "提交失败");
+    toast(`已提交「${name}」，等待中心审批通过后进入目录`);
+    resetPluginUploadForm();
+    switchPluginInstallMode("center");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function resetPluginUploadForm() {
+  pluginIdTouched = false;
+  const textFields = [
+    "pluginUploadName",
+    "pluginUploadId",
+    "pluginUploadVersion",
+    "pluginUploadDescription",
+    "pluginUploadAuthor",
+    "pluginUploadAuthorUrl",
+    "pluginUploadPrice",
+    "pluginUploadMinHostVersion",
+  ];
+  for (const key of textFields) {
+    const input = elements[key];
+    if (input) input.value = "";
+  }
+  if (elements.pluginUploadPricing) elements.pluginUploadPricing.value = "free";
+  if (elements.pluginUploadDeviceLimit) elements.pluginUploadDeviceLimit.value = "1";
+  if (elements.pluginUploadPackage) elements.pluginUploadPackage.value = "";
+  if (elements.pluginUploadPackageName) elements.pluginUploadPackageName.textContent = "未选择文件";
+  const permissions = elements.pluginUploadPermissions;
+  if (permissions) {
+    permissions.querySelectorAll('input[name="plugin-permission"]:checked').forEach((input) => {
+      input.checked = false;
+    });
+  }
+}
+
+function renderUploadPermissionOptions() {
+  const container = elements.pluginUploadPermissions;
+  if (!container) return;
+  // 通过本功能上传的都是非官方插件：特权项 topics.write 声明了也拿不到，
+  // 安装时还会被 verifyPrivilegedDeclarations 直接拒绝，所以从可选项里去掉。
+  const items = Object.keys(pluginPermissionMeta)
+    .filter((permission) => !privilegedPluginPermissions.has(permission))
+    .map((permission) => {
+    const meta = pluginPermissionMetaOf(permission);
+    return `
+      <label class="plugin-field plugin-field-check">
+        <input type="checkbox" name="plugin-permission" value="${escapeHtml(permission)}" />
+        <span>
+          ${escapeHtml(meta.label)}
+          <em class="plugin-risk plugin-risk-${escapeHtml(meta.risk)}">${escapeHtml(pluginRiskLabel[meta.risk] || meta.risk)}</em>
+          <em>${escapeHtml(permission)}</em>
+          ${meta.hint ? `<span class="plugin-permission-hint">${escapeHtml(meta.hint)}</span>` : ""}
+        </span>
+      </label>
+    `;
+  });
+  container.innerHTML = items.join("");
+}
+
+function selectedUploadPermissions() {
+  const container = elements.pluginUploadPermissions;
+  if (!container) return "";
+  return Array.from(container.querySelectorAll('input[name="plugin-permission"]:checked'))
+    .map((input) => input.value)
+    .join(",");
+}
+
+async function prefillUploadDefaults() {
+  const input = elements.pluginUploadMinHostVersion;
+  if (!input || input.value) return;
+  if (state.updateStatus && state.updateStatus.current) {
+    input.value = state.updateStatus.current;
+    return;
+  }
+  try {
+    const response = await fetch("/api/version");
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (payload && payload.current) input.value = payload.current;
+  } catch (error) {
+    // 默认值取不到就留空，不阻塞提交流程
+  }
+}
+
 function bindPluginMarketEvents() {
+  renderUploadPermissionOptions();
   if (elements.pluginInstallButton) {
     elements.pluginInstallButton.addEventListener("click", startPluginInstall);
   }
@@ -514,6 +662,31 @@ function bindPluginMarketEvents() {
       event.target.value = "";
       installPluginFromFile(file);
     });
+  }
+  if (elements.pluginUploadChoosePackage) {
+    elements.pluginUploadChoosePackage.addEventListener("click", () => {
+      if (elements.pluginUploadPackage) elements.pluginUploadPackage.click();
+    });
+  }
+  if (elements.pluginUploadPackage) {
+    elements.pluginUploadPackage.addEventListener("change", (event) => {
+      const file = event.target.files && event.target.files[0];
+      if (elements.pluginUploadPackageName) {
+        elements.pluginUploadPackageName.textContent = file ? file.name : "未选择文件";
+      }
+    });
+  }
+  if (elements.pluginUploadName && elements.pluginUploadId) {
+    elements.pluginUploadName.addEventListener("input", () => {
+      if (pluginIdTouched) return;
+      elements.pluginUploadId.value = suggestPluginId(pluginUploadField("pluginUploadName"));
+    });
+    elements.pluginUploadId.addEventListener("input", () => {
+      pluginIdTouched = true;
+    });
+  }
+  if (elements.pluginUploadSubmit) {
+    elements.pluginUploadSubmit.addEventListener("click", submitPluginToCenter);
   }
   if (elements.pluginList) {
     elements.pluginList.addEventListener("click", (event) => {

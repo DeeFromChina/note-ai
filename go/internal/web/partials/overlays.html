@@ -9,6 +9,7 @@
       <div class="account-menu-section" id="account-menu-list"></div>
       <div class="account-menu-section">
         <button class="session-menu-item" type="button" data-account-action="llm-config">模型配置</button>
+        <button class="session-menu-item" type="button" data-account-action="check-update">检查更新</button>
       </div>
       <div class="account-menu-section">
         <button class="session-menu-item" type="button" data-account-action="rebind">重新绑定</button>
@@ -81,6 +82,7 @@
           <button class="plugin-install-tab is-active" type="button" data-install-mode="center">插件中心</button>
           <button class="plugin-install-tab" type="button" data-install-mode="url">插件地址</button>
           <button class="plugin-install-tab" type="button" data-install-mode="file">本地文件</button>
+          <button class="plugin-install-tab" type="button" data-install-mode="upload">上传插件</button>
         </div>
 
         <section class="plugin-install-pane" data-install-pane="center">
@@ -105,6 +107,67 @@
           <p class="modal-hint">选择本地插件包（<code>.nap</code> / zip / tar.gz）。来源未经验证。</p>
           <div class="modal-actions">
             <button class="modal-primary" id="plugin-file-choose" type="button">选择插件包</button>
+          </div>
+        </section>
+        <section class="plugin-install-pane" data-install-pane="upload" hidden>
+          <p class="modal-hint">上传安装包（<code>.nap</code> / zip / tar.gz）到插件中心（单包 ≤ 50MB），中心会自动计算 SHA256。提交后进入待审核，审批通过才上架。</p>
+          <label class="plugin-field">
+            <span>插件 ID *</span>
+            <input class="auth-input" id="plugin-upload-id" type="text" placeholder="com.example.note" />
+          </label>
+          <label class="plugin-field">
+            <span>名称 *</span>
+            <input class="auth-input" id="plugin-upload-name" type="text" placeholder="示例笔记插件" />
+          </label>
+          <label class="plugin-field">
+            <span>版本 *</span>
+            <input class="auth-input" id="plugin-upload-version" type="text" placeholder="1.0.0" />
+          </label>
+          <div class="plugin-field">
+            <span>安装包 *</span>
+            <button class="modal-primary" id="plugin-upload-choose-package" type="button">选择安装包</button>
+            <span id="plugin-upload-package-name" style="font-size:12px;color:var(--muted)">未选择文件</span>
+            <input type="file" id="plugin-upload-package" accept=".nap,.zip,.tar.gz,.tgz" hidden />
+          </div>
+          <label class="plugin-field">
+            <span>收费模式</span>
+            <select class="auth-input" id="plugin-upload-pricing">
+              <option value="free" selected>免费</option>
+              <option value="one_time">一次性买断</option>
+              <option value="subscription">订阅</option>
+              <option value="usage">按量</option>
+            </select>
+          </label>
+          <label class="plugin-field">
+            <span>价格说明</span>
+            <input class="auth-input" id="plugin-upload-price" type="text" placeholder="如 ¥30/月（免费可留空）" />
+          </label>
+          <label class="plugin-field">
+            <span>设备绑定上限</span>
+            <input class="auth-input" id="plugin-upload-device-limit" type="number" min="1" value="1" />
+          </label>
+          <label class="plugin-field">
+            <span>简介</span>
+            <input class="auth-input" id="plugin-upload-description" type="text" placeholder="一句话简介" />
+          </label>
+          <label class="plugin-field">
+            <span>作者</span>
+            <input class="auth-input" id="plugin-upload-author" type="text" placeholder="作者名" />
+          </label>
+          <label class="plugin-field">
+            <span>作者链接</span>
+            <input class="auth-input" id="plugin-upload-author-url" type="text" placeholder="https://example.com" />
+          </label>
+          <div class="plugin-field">
+            <span>申请权限（可多选，留空表示不申请）</span>
+            <div id="plugin-upload-permissions" class="plugin-permissions"></div>
+          </div>
+          <label class="plugin-field">
+            <span>最低宿主版本</span>
+            <input class="auth-input" id="plugin-upload-min-host-version" type="text" placeholder="0.1.0" />
+          </label>
+          <div class="modal-actions">
+            <button class="modal-primary" id="plugin-upload-submit" type="button">提交</button>
           </div>
         </section>
       </section>

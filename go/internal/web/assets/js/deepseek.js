@@ -128,6 +128,10 @@ async function onAccountMenuAction(event) {
     await openLLMConfigModal();
     return;
   }
+  if (action === "check-update") {
+    await checkUpdateNow();
+    return;
+  }
   if (action === "switch") {
     closeAccountMenu();
     await switchDeepseekAccount(account);

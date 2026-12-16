@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -30,13 +31,17 @@ var (
 // catalogSignaturePayload 生成待签名的规范化载荷。
 // 用「固定版本行 + 逐字段一行」的纯文本格式，避免 JSON 序列化细节（字段顺序、
 // 空白、转义）导致插件方与宿主算出的字节不一致。字段顺序固定，不得增删。
+// permissions 与中心约定为「排序后逗号拼接」，空数组记为空字符串。
 func catalogSignaturePayload(entry catalogEntry) string {
+	permissions := append([]string(nil), entry.Permissions...)
+	sort.Strings(permissions)
 	lines := []string{
 		catalogSignatureVersion,
 		strings.TrimSpace(entry.ID),
 		strings.TrimSpace(entry.Version),
 		strings.ToLower(strings.TrimSpace(entry.DownloadSHA256)),
 		strings.TrimSpace(entry.MinHostVersion),
+		strings.Join(permissions, ","),
 	}
 	return strings.Join(lines, "\n")
 }
@@ -59,7 +64,7 @@ func parseCatalogPublicKey(encoded string) (ed25519.PublicKey, error) {
 }
 
 // verifyCatalogSignature 校验目录条目的 ed25519 签名。
-// 签名覆盖 id / version / download_sha256 / min_host_version 四项：
+// 签名覆盖 id / version / download_sha256 / min_host_version / permissions：
 // 中心改任一项都必须重签，否则验签失败，防止「中心被篡改即可投毒」。
 func verifyCatalogSignature(entry catalogEntry, publicKeyBase64 string) error {
 	publicKey, err := parseCatalogPublicKey(publicKeyBase64)
