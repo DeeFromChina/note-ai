@@ -6,6 +6,7 @@ const PANEL_MIN_WIDTH = 360;
 const PANEL_MAX_RATIO = 0.72;
 const CHAT_MAIN_MIN_WIDTH = 575;
 const PANEL_ACCENT = "#4d6bfe";
+const PANEL_ACTIVE_TAB_KEY = "note-ai.ui.panel-active-tab";
 // 插件中心（宿主内置固定页签）的常量、页签规则与页面生成在 plugins-center.js。
 
 // pluginViewsForPanel 只列「安装后自动开页签」的视图，即清单声明 mount 为 panel 的那些。
@@ -60,6 +61,23 @@ function activePanelTab() {
   return findPanelTab(state.panelActiveId);
 }
 
+function setPanelActiveTab(id) {
+  state.panelActiveId = id;
+  try {
+    window.localStorage.setItem(PANEL_ACTIVE_TAB_KEY, id || "");
+  } catch (error) {
+    // storage may be unavailable in private mode; selection still works per session
+  }
+}
+
+function storedPanelActiveTab() {
+  try {
+    return window.localStorage.getItem(PANEL_ACTIVE_TAB_KEY) || "";
+  } catch (error) {
+    return "";
+  }
+}
+
 function openPanelTab(pluginId, viewId, options = {}) {
   if (pluginId === PANEL_CENTER_PLUGIN_ID) {
     activatePanelCenter(options);
@@ -78,7 +96,7 @@ function openPanelTab(pluginId, viewId, options = {}) {
       title: entry.view.title || entry.view.id,
     });
   }
-  state.panelActiveId = id;
+  setPanelActiveTab(id);
   if (options.expand !== false) setPanelCollapsed(false);
   renderPanelTabs();
   renderPanelFrame();
@@ -92,7 +110,7 @@ function closePanelTab(id) {
   state.panelTabs.splice(index, 1);
   if (state.panelActiveId === id) {
     const next = state.panelTabs[index] || state.panelTabs[index - 1] || state.panelTabs[0] || null;
-    state.panelActiveId = next ? next.id : null;
+    setPanelActiveTab(next ? next.id : null);
   }
   renderPanelTabs();
   renderPanelFrame();
@@ -149,6 +167,7 @@ function renderPanelRailDots() {
 
 function setPanelCollapsed(collapsed) {
   state.panelCollapsed = Boolean(collapsed);
+  writeStoredFlag(UI_TOGGLE_KEYS.panel, state.panelCollapsed);
   if (elements.pluginBrowser) {
     elements.pluginBrowser.classList.toggle("collapsed", state.panelCollapsed);
   }
@@ -501,6 +520,28 @@ function syncPluginPanel() {
   );
   state.panelTabs = state.panelTabs.filter((tab) => tab.pinned || validIds.has(tab.id));
   ensurePinnedPanelTab();
+  // 刷新后恢复上次选中的页签：若持久化的 id 仍可打开，重建并激活它。
+  const storedId = storedPanelActiveTab();
+  console.log("[panel-tab-persist]", JSON.stringify({ installed: pluginRuntime.installed.length, pluginsLoaded: pluginRuntime.pluginsLoaded, storedId, panelActiveId: state.panelActiveId, tabs: state.panelTabs.map((t) => t.id), valid: Array.from(validIds) }));
+  if (storedId && !findPanelTab(storedId) && validIds.has(storedId)) {
+    const parts = parsePanelTabId(storedId);
+    const entry = pluginViewsOpenableInPanel().find(
+      (item) => item.pluginId === parts.pluginId && item.view.id === parts.viewId
+    );
+    if (entry) {
+      state.panelTabs.push({
+        id: storedId,
+        pluginId: entry.pluginId,
+        viewId: entry.view.id,
+        title: entry.view.title || entry.view.id,
+      });
+      setPanelActiveTab(storedId);
+      pluginRuntime.panelSeenIds = Array.from(validIds);
+      renderPanelTabs();
+      renderPanelFrame();
+      return;
+    }
+  }
   // 新出现的 panel 视图自动开一次页签：面板除插件中心外没有其他入口，
   // 否则用户装完插件后没有任何办法打开它。
   const fresh = available.filter(
@@ -513,7 +554,14 @@ function syncPluginPanel() {
     return;
   }
   if (!activePanelTab()) {
-    state.panelActiveId = PANEL_CENTER_TAB_ID;
+    // 持久化的页签可能只是「插件列表尚未加载完」而暂未恢复；此时不覆盖持久化值，
+    // 等 refreshPlugins 再次 syncPluginPanel 时恢复它；无持久化或本就是插件中心时才写回。
+    const pending = storedPanelActiveTab();
+    if (!pending || pending === PANEL_CENTER_TAB_ID) {
+      setPanelActiveTab(PANEL_CENTER_TAB_ID);
+    } else {
+      state.panelActiveId = PANEL_CENTER_TAB_ID;
+    }
   }
   renderPanelTabs();
   renderPanelFrame();
@@ -737,7 +785,7 @@ function bindPluginPanel() {
       if (!dot) return;
       const target = findPanelTab(dot.dataset.id);
       if (!target) return;
-      state.panelActiveId = target.id;
+      setPanelActiveTab(target.id);
       setPanelCollapsed(false);
       renderPanelTabs();
       renderPanelFrame();
@@ -779,6 +827,6 @@ function initPluginPanel() {
   }
   pluginRuntime.panelInited = true;
   bindPluginPanel();
-  setPanelCollapsed(state.panelCollapsed);
+  setPanelCollapsed(readStoredFlag(UI_TOGGLE_KEYS.panel));
   syncPluginPanel();
 }

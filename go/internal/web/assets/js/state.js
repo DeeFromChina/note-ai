@@ -16,12 +16,14 @@ const state = {
   panelTabs: [],
   panelActiveId: null,
   panelCollapsed: false,
+  sidebarCollapsed: false,
   updateStatus: null,
 };
 
 const elements = {
   appShell: document.getElementById("app-shell"),
   brandHome: document.getElementById("brand-home"),
+  sidebarToggleButton: document.getElementById("sidebar-toggle-btn"),
   updatePill: document.getElementById("update-pill"),
   sessionList: document.getElementById("session-list"),
   sessionTitle: document.getElementById("session-title"),

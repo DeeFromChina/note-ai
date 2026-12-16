@@ -35,7 +35,7 @@ function ensurePinnedPanelTab() {
 
 function activatePanelCenter(options = {}) {
   ensurePinnedPanelTab();
-  state.panelActiveId = PANEL_CENTER_TAB_ID;
+  setPanelActiveTab(PANEL_CENTER_TAB_ID);
   if (options.expand !== false) setPanelCollapsed(false);
   renderPanelTabs();
   renderPanelFrame();

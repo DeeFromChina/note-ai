@@ -110,6 +110,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/plugins/", a.handlePlugin)
 	mux.HandleFunc("/api/plugin-center/catalog", a.handleCatalog)
 	mux.HandleFunc("/api/plugin-center/upload", a.handleCenterUpload)
+	mux.HandleFunc("/api/plugin-center/preview", a.handleCenterPreview)
 }
 
 // pluginView 是返回给前端的插件视图，把清单与运行态合并成前端可直接消费的结构。
@@ -500,6 +501,80 @@ func (a *API) handleCenterUpload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(response.StatusCode)
 	_, _ = w.Write(responseBody)
+}
+
+// manifestPreview 是上传页选包后回填表单用的清单摘要，字段与表单一一对应。
+type manifestPreview struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Summary        string   `json:"summary"`
+	AuthorName     string   `json:"author_name"`
+	AuthorURL      string   `json:"author_url"`
+	MinHostVersion string   `json:"min_host_version"`
+	Permissions    []string `json:"permissions"`
+}
+
+// handleCenterPreview 只读取并解析安装包根目录的 plugin.json，供上传页回填表单，
+// 不落盘插件、不安装。这样表单里的 id/name/version 等以包内清单为准，
+// 从根上避免「表单 plugin_id 与包内 id 不一致」被插件中心拒掉。
+func (a *API) handleCenterPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeBridgeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxArchiveBytes)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "invalid upload: "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("package")
+	if err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "form field package is required")
+		return
+	}
+	defer file.Close()
+
+	stageDir, err := os.MkdirTemp("", "note-ai-plugin-preview-*")
+	if err != nil {
+		writeBridgeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer os.RemoveAll(stageDir)
+
+	name := filepath.Base(header.Filename)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "plugin.nap"
+	}
+	archivePath := filepath.Join(stageDir, name)
+	target, err := os.Create(archivePath)
+	if err != nil {
+		writeBridgeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := io.Copy(target, file); err != nil {
+		target.Close()
+		writeBridgeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target.Close()
+
+	manifest, err := readManifestFromArchive(archivePath)
+	if err != nil {
+		writeBridgeError(w, http.StatusBadRequest, "无法解析插件包清单："+err.Error())
+		return
+	}
+
+	writeBridgeJSON(w, http.StatusOK, manifestPreview{
+		ID:             manifest.ID,
+		Name:           manifest.Name,
+		Version:        manifest.Version,
+		Summary:        manifest.Summary,
+		AuthorName:     manifest.Author.Name,
+		AuthorURL:      manifest.Author.URL,
+		MinHostVersion: manifest.MinHostVersion,
+		Permissions:    manifest.Permissions,
+	})
 }
 
 // handleInstallFromCenter 处理「从插件中心安装」。

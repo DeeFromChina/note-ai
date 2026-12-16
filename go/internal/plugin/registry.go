@@ -629,6 +629,94 @@ func ArchiveSHA256(archivePath string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// readManifestFromArchive 只读取并解析插件包根目录的 plugin.json，不展开整个包。
+// 与 extractArchive 的区别是：这里不落盘其它文件，供上传预览这种「只看清单」的场景用。
+func readManifestFromArchive(archivePath string) (Manifest, error) {
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if info.Size() > maxArchiveBytes {
+		return Manifest{}, fmt.Errorf("%w: archive exceeds %d bytes", ErrInvalidArchive, maxArchiveBytes)
+	}
+	header := make([]byte, 4)
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	_, readErr := file.Read(header)
+	_ = file.Close()
+	if readErr != nil && readErr != io.EOF {
+		return Manifest{}, readErr
+	}
+	if len(header) >= 2 && string(header[:2]) == "PK" {
+		return readManifestFromZip(archivePath)
+	}
+	return readManifestFromTarGz(archivePath)
+}
+
+func readManifestFromZip(archivePath string) (Manifest, error) {
+	reader, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, err)
+	}
+	defer reader.Close()
+	for _, entry := range reader.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+		if filepath.Clean(entry.Name) != manifestFileName {
+			continue
+		}
+		rc, err := entry.Open()
+		if err != nil {
+			return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, err)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(rc, 1<<20))
+		rc.Close()
+		if readErr != nil {
+			return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, readErr)
+		}
+		return ParseManifest(raw)
+	}
+	return Manifest{}, fmt.Errorf("%w: %s missing", ErrInvalidArchive, manifestFileName)
+}
+
+func readManifestFromTarGz(archivePath string) (Manifest, error) {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer file.Close()
+	gzipReader, err := gzip.NewReader(file)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, err)
+	}
+	defer gzipReader.Close()
+	tarReader := tar.NewReader(gzipReader)
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, err)
+		}
+		if header.Typeflag == tar.TypeDir {
+			continue
+		}
+		if filepath.Clean(header.Name) != manifestFileName {
+			continue
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(tarReader, 1<<20))
+		if readErr != nil {
+			return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidArchive, readErr)
+		}
+		return ParseManifest(raw)
+	}
+	return Manifest{}, fmt.Errorf("%w: %s missing", ErrInvalidArchive, manifestFileName)
+}
+
 func extractArchive(archivePath, destDir string) error {
 	info, err := os.Stat(archivePath)
 	if err != nil {

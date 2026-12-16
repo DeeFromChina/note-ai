@@ -1,12 +1,15 @@
 {{define "sidebar"}}
       <aside class="sidebar">
-        <button class="brand brand-button" id="brand-home" type="button" aria-label="回到欢迎页" title="回到欢迎页">
-          <div class="brand-mark">N</div>
-          <div>
-            <h1>Note AI</h1>
-            <p>持续对话，自动沉淀主题文档</p>
-          </div>
-        </button>
+        <div class="sidebar-head">
+          <button class="brand brand-button" id="brand-home" type="button" aria-label="回到欢迎页" title="回到欢迎页">
+            <div class="brand-mark">N</div>
+            <div>
+              <h1>Note AI</h1>
+              <p>持续对话，自动沉淀主题文档</p>
+            </div>
+          </button>
+          <button class="sidebar-toggle" id="sidebar-toggle-btn" type="button" aria-expanded="true" aria-label="收起左侧栏" title="收起左侧栏">‹</button>
+        </div>
         <button class="new-session" id="new-session-btn" type="button">新建主题</button>
         <div class="session-list" id="session-list"></div>
         <div class="sidebar-account">

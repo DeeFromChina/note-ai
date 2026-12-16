@@ -2,12 +2,18 @@ async function boot() {
   initPluginSystem();
   bindEvents();
   loadChatToggles();
+  loadSidebarCollapse();
   enterApp();
 }
 
 const CHAT_TOGGLE_KEYS = {
   thinking: "note-ai.chat.thinking",
   search: "note-ai.chat.search",
+};
+
+const UI_TOGGLE_KEYS = {
+  sidebar: "note-ai.ui.sidebar-collapsed",
+  panel: "note-ai.ui.panel-collapsed",
 };
 
 function readStoredFlag(key) {
@@ -49,6 +55,26 @@ function loadChatToggles() {
   state.searchEnabled = readStoredFlag(CHAT_TOGGLE_KEYS.search);
   applyChatToggle("thinking");
   applyChatToggle("search");
+}
+
+function setSidebarCollapsed(collapsed) {
+  state.sidebarCollapsed = Boolean(collapsed);
+  writeStoredFlag(UI_TOGGLE_KEYS.sidebar, state.sidebarCollapsed);
+  if (elements.appShell) {
+    elements.appShell.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+  }
+  if (elements.sidebarToggleButton) {
+    const expanded = state.sidebarCollapsed ? "false" : "true";
+    const label = state.sidebarCollapsed ? "展开左侧栏" : "收起左侧栏";
+    elements.sidebarToggleButton.setAttribute("aria-expanded", expanded);
+    elements.sidebarToggleButton.setAttribute("aria-label", label);
+    elements.sidebarToggleButton.setAttribute("title", label);
+    elements.sidebarToggleButton.textContent = state.sidebarCollapsed ? "›" : "‹";
+  }
+}
+
+function loadSidebarCollapse() {
+  setSidebarCollapsed(readStoredFlag(UI_TOGGLE_KEYS.sidebar));
 }
 
 function switchView(view) {
@@ -202,6 +228,9 @@ function bindEvents() {
     renderSessions();
   });
   elements.brandHome.addEventListener("click", goWelcome);
+  elements.sidebarToggleButton.addEventListener("click", () =>
+    setSidebarCollapsed(!state.sidebarCollapsed)
+  );
   elements.accountButton.addEventListener("click", toggleAccountMenu);
   elements.accountMenu.addEventListener("click", onAccountMenuAction);
   elements.updatePill.addEventListener("click", onUpdatePillClick);

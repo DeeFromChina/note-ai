@@ -3,6 +3,36 @@
   grid-template-columns: var(--sidebar-width) 1fr;
   height: 100vh;
   overflow: hidden;
+  transition: grid-template-columns 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.page-shell.sidebar-collapsed {
+  grid-template-columns: 0 1fr;
+}
+
+.page-shell.sidebar-collapsed .sidebar {
+  padding: 0;
+  border-right: none;
+  overflow: visible;
+}
+
+.page-shell.sidebar-collapsed .sidebar > :not(.sidebar-head) {
+  display: none;
+}
+
+.page-shell.sidebar-collapsed .sidebar-head {
+  position: fixed;
+  top: 16px;
+  left: 10px;
+  z-index: 70;
+}
+
+.page-shell.sidebar-collapsed .sidebar-head .brand {
+  display: none;
+}
+
+.page-shell.sidebar-collapsed .panel-header {
+  padding-left: 46px;
 }
 
 .main-stack {
