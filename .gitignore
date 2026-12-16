@@ -5,6 +5,12 @@ Thumbs.db
 .idea/
 .vscode/
 
+# IDE personal config (rules/skills 因人而异，不团队共享)
+.trae/
+
+# incident/slow-scenario logs (local-only, not for sharing)
+logs/
+
 # local-only reference material (not published)
 # 例外：插件开发者指南对外公开，插件开发者需要在 GitHub 上直接查阅。
 # 注意必须写成 docs/* 而不是 docs/，否则 git 无法对目录内的单个文件做反向排除。
