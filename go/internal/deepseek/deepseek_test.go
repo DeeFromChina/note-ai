@@ -83,6 +83,45 @@ func TestCredentialStoreMultiAccount(t *testing.T) {
 	}
 }
 
+func TestCredentialStoreLoadByKey(t *testing.T) {
+	dir := t.TempDir()
+	store := NewCredentialStore(dir)
+
+	first, err := store.Save(Credentials{Cookie: "c1", Bearer: "b1"}, "账号一")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Save(Credentials{Cookie: "c2", Bearer: "b2"}, "账号二")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	credentials, ok := store.LoadByKey(first)
+	if !ok {
+		t.Fatalf("expected credentials for first key %q", first)
+	}
+	if credentials.Cookie != "c1" || credentials.Bearer != "b1" {
+		t.Fatalf("unexpected first credentials: %+v", credentials)
+	}
+	credentials, ok = store.LoadByKey(second)
+	if !ok || credentials.Cookie != "c2" {
+		t.Fatalf("unexpected second credentials: %+v (ok=%v)", credentials, ok)
+	}
+
+	if _, ok := store.LoadByKey("nonexistent"); ok {
+		t.Fatal("expected false for nonexistent key")
+	}
+
+	// 凭据未配置的账号按 key 取回应返回 false，避免补测对空凭据发起探测。
+	empty, err := store.SaveWithIdentity(Credentials{}, "空凭据", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.LoadByKey(empty); ok {
+		t.Fatal("expected false for unconfigured credentials")
+	}
+}
+
 func TestCredentialStoreRebindSameIdentityUpdatesInPlace(t *testing.T) {
 	dir := t.TempDir()
 	store := NewCredentialStore(dir)

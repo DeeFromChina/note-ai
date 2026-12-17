@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"noteai/internal/model"
@@ -38,6 +39,59 @@ func TestSessionStoreRoundTrip(t *testing.T) {
 	}
 	if store.GetTitle("session-1") != title {
 		t.Error("GetTitle mismatch")
+	}
+}
+
+func TestSessionStoreSavePreservesPinnedAndCreatedAt(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewSessionStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	title := "原始标题"
+	owner := "local"
+	updatedAt := model.UTCNowISO()
+	messages := []model.ChatMessage{
+		{Role: "user", Content: "你好", CreatedAt: "2026-11-26T10:00:00+00:00"},
+	}
+	if _, err := store.Save("session-1", messages, &title, &owner, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	first, err := readMeta(filepath.Join(dir, "sessions", "local", "session-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetPinned("session-1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟 force 重新同步：换 title、换 updatedAt，重新全量写入。
+	newTitle := "服务端标题"
+	newUpdatedAt := "2026-12-01T10:00:00+00:00"
+	newMessages := []model.ChatMessage{
+		{Role: "user", Content: "你好", CreatedAt: "2026-11-26T10:00:00+00:00"},
+		{Role: "assistant", Content: "回复", CreatedAt: "2026-11-26T10:00:05+00:00"},
+	}
+	if _, err := store.Save("session-1", newMessages, &newTitle, &owner, &newUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	meta, err := readMeta(filepath.Join(dir, "sessions", "local", "session-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !meta.Pinned {
+		t.Error("重新保存后 pinned 应保留为 true")
+	}
+	if meta.CreatedAt != first.CreatedAt {
+		t.Errorf("重新保存后 created_at = %q, want %q", meta.CreatedAt, first.CreatedAt)
+	}
+	if meta.UpdatedAt != newUpdatedAt {
+		t.Errorf("updated_at = %q, want %q", meta.UpdatedAt, newUpdatedAt)
+	}
+	if meta.Title != newTitle {
+		t.Errorf("title = %q, want %q", meta.Title, newTitle)
 	}
 }
 
@@ -210,7 +264,7 @@ func TestSessionStoreLoadPageSeqKeepsMessageShape(t *testing.T) {
 		t.Fatalf("seq page len = %d, plain page len = %d", len(records), len(plain))
 	}
 	for index := range records {
-		if records[index].ToMessage() != plain[index] {
+		if !reflect.DeepEqual(records[index].ToMessage(), plain[index]) {
 			t.Errorf("message %d mismatch: seq=%+v plain=%+v", index, records[index], plain[index])
 		}
 	}

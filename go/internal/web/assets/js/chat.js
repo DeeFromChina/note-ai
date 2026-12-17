@@ -121,6 +121,14 @@ function renderGuide() {
   elements.chatStream.appendChild(node);
 }
 
+function formatMessageTime(createdAt) {
+  if (!createdAt) return "";
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 function renderMessage(message) {
   const node = elements.messageTemplate.content.firstElementChild.cloneNode(true);
   node.classList.add(message.role);
@@ -128,9 +136,188 @@ function renderMessage(message) {
   const bubble = node.querySelector(".message-bubble");
   bubble.classList.add("markdown");
   bubble.innerHTML = renderMarkdown(message.content);
+  const time = formatMessageTime(message.created_at);
+  if (time) node.querySelector(".message-time").textContent = time;
+
+  renderMessageAttachments(node, message.attachments);
 
   bindMessageCopy(node, () => String(message.content || ""));
   return node;
+}
+
+function renderMessageAttachments(node, attachments) {
+  if (!Array.isArray(attachments) || !attachments.length) return;
+  const container = node.querySelector(".message-attachments");
+  if (!container) return;
+
+  const rendered = [];
+  const pending = [];
+
+  for (const attachment of attachments) {
+    const item = renderMessageAttachment(attachment);
+    container.appendChild(item.root);
+    rendered.push({ attachment, item });
+
+    const url = attachmentUrl(attachment);
+    if (url) {
+      item.applyUrl(url);
+    } else if (attachment.id) {
+      pending.push(attachment.id);
+    }
+  }
+  container.hidden = false;
+
+  if (pending.length) {
+    fetchFilesInfo(pending).then((map) => {
+      for (const { attachment, item } of rendered) {
+        const info = map[attachment.id];
+        if (!info) continue;
+        const url = cacheAttachmentUrl(info);
+        if (url) item.applyUrl(url);
+      }
+    });
+  }
+}
+
+function signedFileUrl(signedPath, kind) {
+  if (!signedPath) return "";
+  const path = /^https?:\/\//.test(signedPath)
+    ? signedPath
+    : DEEPSEEK_FILES_ORIGIN + "/api" + signedPath;
+  const sep = path.includes("?") ? "&" : "?";
+  const fmt = kind === "p" || kind === "t" ? "&fmt=jpeg" : "";
+  return `${path}${sep}ty=${kind}${fmt}`;
+}
+
+function attachmentUrl(attachment) {
+  const signedPath = attachment.signed_path || state.fileUrlCache[attachment.id] || "";
+  return signedFileUrl(signedPath, attachment.is_image ? "p" : "r");
+}
+
+function cacheAttachmentUrl(info) {
+  if (!info || !info.signed_path) return "";
+  state.fileUrlCache[info.id] = info.signed_path;
+  return signedFileUrl(info.signed_path, info.is_image ? "p" : "r");
+}
+
+function renderMessageAttachment(attachment) {
+  if (attachment.is_image) return renderMessageImageAttachment(attachment);
+  return renderMessageFileAttachment(attachment);
+}
+
+function renderMessageImageAttachment(attachment) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "message-attachment message-attachment-image";
+
+  const img = document.createElement("img");
+  img.className = "message-attachment-thumb";
+  img.alt = attachment.name || "图片";
+  img.loading = "lazy";
+  img.referrerPolicy = "no-referrer";
+
+  const caption = document.createElement("span");
+  caption.className = "message-attachment-image-name";
+  caption.textContent = attachment.name || "图片";
+  caption.title = attachment.name || "图片";
+
+  wrapper.append(img, caption);
+  wrapper.title = "点击放大";
+  wrapper.addEventListener("click", () => {
+    const url = img.currentSrc || img.src;
+    if (url) openLightbox(url, attachment.name || "图片");
+  });
+  return {
+    root: wrapper,
+    applyUrl(url) {
+      if (url) img.src = url;
+    },
+  };
+}
+
+function renderMessageFileAttachment(attachment) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "message-attachment message-attachment-file";
+
+  const icon = document.createElement("span");
+  icon.className = "message-attachment-file-icon";
+  icon.textContent = fileIconText(attachment.name);
+
+  const meta = document.createElement("span");
+  meta.className = "message-attachment-file-meta";
+
+  const name = document.createElement("span");
+  name.className = "message-attachment-name";
+  name.textContent = attachment.name || "文件";
+  name.title = attachment.name || "文件";
+
+  const size = document.createElement("span");
+  size.className = "message-attachment-size";
+  size.textContent = formatFileSize(attachment.size);
+
+  meta.append(name, size);
+
+  const overlay = document.createElement("span");
+  overlay.className = "message-attachment-download";
+  overlay.textContent = "下载";
+
+  wrapper.append(icon, meta, overlay);
+  return {
+    root: wrapper,
+    applyUrl(url) {
+      if (!url) return;
+      overlay.onclick = () => {
+        if (window.confirm(`确定下载「${attachment.name || "文件"}」吗？`)) {
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = attachment.name || "download";
+          anchor.target = "_blank";
+          anchor.rel = "noopener";
+          anchor.referrerPolicy = "no-referrer";
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+        }
+      };
+    },
+  };
+}
+
+function fileIconText(name) {
+  const dot = (name || "").lastIndexOf(".");
+  if (dot > 0 && dot < name.length - 1) {
+    const ext = name.slice(dot + 1).toUpperCase();
+    if (ext.length <= 5) return ext;
+  }
+  return "FILE";
+}
+
+function openLightbox(url, title) {
+  let overlay = document.querySelector(".attachment-lightbox");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.className = "attachment-lightbox";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", "图片预览");
+    overlay.innerHTML = '<img class="attachment-lightbox-img" alt="" referrerpolicy="no-referrer">';
+    overlay.addEventListener("click", () => overlay.remove());
+    document.body.appendChild(overlay);
+  }
+  const img = overlay.querySelector(".attachment-lightbox-img");
+  img.src = url;
+  img.alt = title || "";
+}
+
+function formatFileSize(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let index = 0;
+  let size = value;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  return `${size >= 10 || index === 0 ? Math.round(size) : size.toFixed(1)}${units[index]}`;
 }
 
 function bindMessageCopy(node, getContent) {
@@ -566,6 +753,7 @@ function goWelcome() {
   switchView("talk");
   elements.messageInput.value = "";
   composerResetSources();
+  resetComposerAttachments();
   elements.messageInput.focus();
 }
 

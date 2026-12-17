@@ -219,6 +219,9 @@ function closeConfirmModal() {
 function bindEvents() {
   elements.composerForm.addEventListener("submit", onSubmit);
   elements.composerSources.addEventListener("click", composerHandleClick);
+  elements.uploadButton.addEventListener("click", onUploadClick);
+  elements.fileInput.addEventListener("change", onFilesSelected);
+  elements.messageInput.addEventListener("paste", onPaste);
   elements.messageInput.addEventListener("keydown", onMessageKeydown);
   elements.toggleThinking.addEventListener("click", () => setChatToggle("thinking", !state.thinkingEnabled));
   elements.toggleSearch.addEventListener("click", () => setChatToggle("search", !state.searchEnabled));
@@ -296,15 +299,164 @@ function onMessageKeydown(event) {
   }
 }
 
+const MAX_UPLOAD_FILES = 20;
+const MAX_UPLOAD_FILE_BYTES = 100 * 1024 * 1024;
+const DEEPSEEK_ORIGIN = "https://chat.deepseek.com";
+const DEEPSEEK_FILES_ORIGIN = "https://files.deepseeksvc.com";
+
+function onUploadClick() {
+  if (elements.fileInput) elements.fileInput.click();
+}
+
+async function onFilesSelected(event) {
+  const input = event.target;
+  const selected = Array.from(input.files || []);
+  input.value = "";
+  await handleSelectedFiles(selected);
+}
+
+function onPaste(event) {
+  const data = event.clipboardData;
+  if (!data) return;
+  const files = Array.from(data.items || [])
+    .filter((item) => item.kind === "file")
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!files.length) return;
+  event.preventDefault();
+  handleSelectedFiles(files);
+}
+
+async function handleSelectedFiles(selected) {
+  if (!selected.length) return;
+
+  if (selected.length > MAX_UPLOAD_FILES - state.attachments.length) {
+    toast(`最多上传 ${MAX_UPLOAD_FILES} 个文件`);
+    return;
+  }
+
+  for (const file of selected) {
+    if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      toast(`文件 ${file.name} 超过 100MB，已跳过`);
+      continue;
+    }
+    await uploadOneFile(file);
+  }
+}
+
+async function uploadOneFile(file) {
+  const container = elements.composerAttachments;
+  container.hidden = false;
+  const pending = renderComposerPendingChip(file.name);
+  container.appendChild(pending);
+
+  try {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    form.append("thinking", state.thinkingEnabled ? "1" : "0");
+    const response = await apiFetch("/api/files", { method: "POST", body: form });
+    const payload = await response.json();
+    if (!response.ok) throw makeApiError(payload, "上传失败");
+    const uploaded = Array.isArray(payload.files) ? payload.files[0] : null;
+    if (!uploaded || !uploaded.id) throw new Error("上传未返回文件 ID");
+    state.attachments.push({
+      id: uploaded.id,
+      name: uploaded.name || file.name,
+      size: file.size,
+      is_image: !!uploaded.is_image,
+      signed_path: uploaded.signed_path || "",
+      width: uploaded.width || 0,
+      height: uploaded.height || 0,
+    });
+  } catch (error) {
+    toast(error.message || `上传 ${file.name} 失败`);
+  } finally {
+    pending.remove();
+    renderComposerAttachments();
+  }
+}
+
+async function fetchFilesInfo(fileIds) {
+  const ids = (fileIds || []).filter(Boolean);
+  if (!ids.length) return {};
+  const response = await apiFetch(`/api/files?file_ids=${encodeURIComponent(ids.join(","))}`);
+  if (!response.ok) return {};
+  const payload = await response.json().catch(() => ({}));
+  const map = {};
+  for (const file of payload.files || []) {
+    if (file && file.id) map[file.id] = file;
+  }
+  return map;
+}
+
+function resetComposerAttachments() {
+  state.attachments = [];
+  renderComposerAttachments();
+}
+
+function renderComposerAttachments() {
+  const container = elements.composerAttachments;
+  container.innerHTML = "";
+  container.hidden = state.attachments.length === 0;
+  state.attachments.forEach((attachment, index) => {
+    container.appendChild(renderComposerAttachmentChip(attachment, index));
+  });
+}
+
+function renderComposerAttachmentChip(attachment, index) {
+  const chip = document.createElement("span");
+  chip.className = "attachment-chip";
+
+  const name = document.createElement("span");
+  name.className = "attachment-chip-name";
+  name.textContent = attachment.name || "文件";
+  name.title = attachment.name || "文件";
+
+  const size = document.createElement("span");
+  size.className = "attachment-chip-size";
+  size.textContent = formatFileSize(attachment.size);
+
+  const remove = document.createElement("button");
+  remove.className = "attachment-chip-remove";
+  remove.type = "button";
+  remove.setAttribute("aria-label", "移除附件");
+  remove.textContent = "×";
+  remove.addEventListener("click", () => {
+    state.attachments.splice(index, 1);
+    renderComposerAttachments();
+  });
+
+  chip.append(name, size, remove);
+  return chip;
+}
+
+function renderComposerPendingChip(name) {
+  const chip = document.createElement("span");
+  chip.className = "attachment-chip pending";
+
+  const nameEl = document.createElement("span");
+  nameEl.className = "attachment-chip-name";
+  nameEl.textContent = name;
+  nameEl.title = name;
+
+  const status = document.createElement("span");
+  status.className = "attachment-chip-size";
+  status.textContent = "上传中…";
+
+  chip.append(nameEl, status);
+  return chip;
+}
+
 async function onSubmit(event) {
   event.preventDefault();
   const message = elements.messageInput.value.trim();
-  if (!message) return;
-
-  const pendingMessage = { role: "user", content: message };
+  const attachments = state.attachments.slice();
+  if (!message && attachments.length === 0) return;
+  const pendingMessage = { role: "user", content: message, attachments };
   appendMessages([pendingMessage], { reset: false });
   elements.messageInput.value = "";
   composerResetSources();
+  resetComposerAttachments();
   setBusy(true, "正在生成回答...");
 
   const stream = startStreamingMessage();
@@ -321,6 +473,7 @@ async function onSubmit(event) {
         stream: true,
         thinking: state.thinkingEnabled,
         search: state.searchEnabled,
+        attachments,
       }),
     });
     if (!response.ok) {

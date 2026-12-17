@@ -124,15 +124,25 @@ func (s *Service) AskStream(sessionID, question, owner string, options deepseek.
 	answer := reply.Text
 	callbacks.emitAnswerDone(answer)
 
-	appended := []model.ChatMessage{model.NewChatMessage("user", question), model.NewChatMessage("assistant", answer)}
+	userMessage := model.NewChatMessage("user", question)
+	userMessage.Attachments = options.Attachments
+	appended := []model.ChatMessage{userMessage, model.NewChatMessage("assistant", answer)}
 
 	var ownerPatch *string
 	if owner != "" {
 		ownerValue := owner
 		ownerPatch = &ownerValue
 	}
+	var titlePatch *string
+	if title := strings.TrimSpace(reply.Title); title != "" {
+		titlePatch = &title
+	} else if len(history) == 0 {
+		if title := deriveTitle(question); title != "" {
+			titlePatch = &title
+		}
+	}
 	updatedAt := model.UTCNowISO()
-	sessionPath, err := s.sessionStore.Append(sessionID, appended, store.MetaPatch{Owner: ownerPatch, UpdatedAt: &updatedAt})
+	sessionPath, err := s.sessionStore.Append(sessionID, appended, store.MetaPatch{Title: titlePatch, Owner: ownerPatch, UpdatedAt: &updatedAt})
 	if err != nil {
 		return Result{}, err
 	}
@@ -160,6 +170,20 @@ func (s *Service) askManager(manager Answerer, sessionID, question string, histo
 			callbacks.emitDelta(delta.Text)
 		}
 	})
+}
+
+const maxTitleRunes = 30
+
+// deriveTitle 用首条提问生成会话标题，作为 DeepSeek 未返回 title 事件时的兜底。
+func deriveTitle(question string) string {
+	runes := []rune(strings.TrimSpace(question))
+	if len(runes) == 0 {
+		return ""
+	}
+	if len(runes) > maxTitleRunes {
+		runes = runes[:maxTitleRunes]
+	}
+	return string(runes)
 }
 
 func (s *Service) TopicMarkdown(owner, sessionID string) (string, error) {

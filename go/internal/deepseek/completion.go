@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"noteai/internal/model"
 )
 
 const (
@@ -22,6 +24,19 @@ const (
 type CompletionOptions struct {
 	ThinkingEnabled bool
 	SearchEnabled   bool
+	FileIDs         []string
+	// Attachments 仅在本地存储用户消息时使用，不参与 DeepSeek 请求体构造。
+	Attachments []model.Attachment
+}
+
+func refFileIDs(ids []string) []any {
+	refs := make([]any, 0, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			refs = append(refs, id)
+		}
+	}
+	return refs
 }
 
 type CompletionResult struct {
@@ -123,7 +138,7 @@ func (c *Client) streamCompletion(prompt string, chatSessionID *string, parentMe
 		"parent_message_id": parentMessageID,
 		"preempt":           false,
 		"prompt":            prompt,
-		"ref_file_ids":      []any{},
+		"ref_file_ids":      refFileIDs(options.FileIDs),
 		"search_enabled":    options.SearchEnabled,
 		"thinking_enabled":  options.ThinkingEnabled,
 		"stream":            true,

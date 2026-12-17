@@ -403,18 +403,44 @@ async function loadPluginCatalog() {
   }
 }
 
+function compareVersions(a, b) {
+  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
 function renderCatalogEntry(entry) {
   const permissions = (entry.permissions || []).join("、") || "无";
-  const installed = pluginRuntime.installed.some((item) => item.id === entry.id);
+  const catalogVersion = entry.version || "0.0.0";
+  const installedPlugin = pluginRuntime.installed.find((item) => item.id === entry.id);
+
+  let label = "安装";
+  let disabled = false;
+  if (installedPlugin) {
+    if (compareVersions(catalogVersion, installedPlugin.version || "0.0.0") > 0) {
+      label = "更新";
+    } else {
+      label = "已安装";
+      disabled = true;
+    }
+  }
+
   return `
     <article class="plugin-catalog-card" data-catalog-id="${escapeHtml(entry.id)}">
       <div class="plugin-catalog-main">
-        <h4>${escapeHtml(entry.name)} <span class="plugin-version">v${escapeHtml(entry.version || "0.0.0")}</span></h4>
+        <h4>${escapeHtml(entry.name)} <span class="plugin-version">v${escapeHtml(catalogVersion)}</span></h4>
         <p class="plugin-summary">${escapeHtml(entry.summary || "暂无简介")}</p>
         <p class="plugin-meta">申请能力：${escapeHtml(permissions)}</p>
       </div>
-      <button class="pill pill-button" type="button" data-catalog-install="${escapeHtml(entry.id)}" ${installed ? "disabled" : ""}>
-        ${installed ? "已安装" : "安装"}
+      <button class="pill pill-button" type="button" data-catalog-install="${escapeHtml(entry.id)}" ${disabled ? "disabled" : ""}>
+        ${label}
       </button>
     </article>
   `;

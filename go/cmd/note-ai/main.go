@@ -141,6 +141,9 @@ func main() {
 
 	server.StartPlugins(server.DefaultOwner())
 
+	// 启动后后台补测 identity 为空的账号身份，失败静默，下次启动再试。
+	go server.BackfillIdentities()
+
 	if *openBrowser && !*daemon {
 		go openInBrowser(url)
 	}
@@ -201,13 +204,26 @@ func migrateAutomatically(dataDir string) error {
 
 // migrateLegacyOwner 计算当前 owner（identity 优先，其次 fingerprint）并迁移旧版 local 数据。
 // 与 migrate 工具的 resolveOwner 规则一致，保持升级后数据归属口径统一。
+// 随后对每个已探测到 identity 的账号，把旧指纹目录的数据归并到身份目录，
+// 避免账号身份从 fingerprint 升级为 identity 后历史会话因归属目录变化而"消失"。
 func migrateLegacyOwner(dataDir string) error {
 	credentials := deepseek.NewCredentialStore(dataDir)
 	owner := credentials.ActiveIdentity()
 	if owner == "" {
 		owner = credentials.ActiveKey()
 	}
-	return store.MigrateLegacyOwner(dataDir, owner)
+	if err := store.MigrateLegacyOwner(dataDir, owner); err != nil {
+		return err
+	}
+	for fingerprint, identity := range credentials.AccountIdentities() {
+		if identity == "" || identity == fingerprint {
+			continue
+		}
+		if err := store.MigrateOwnerAlias(dataDir, fingerprint, identity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func redirectLog(dataDir string) {

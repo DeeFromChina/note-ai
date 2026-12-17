@@ -18,6 +18,8 @@ const (
 	sessionCreatePath   = "/api/v0/chat_session/create"
 	completionPath      = "/api/v0/chat/completion"
 	powChallengePath    = "/api/v0/chat/create_pow_challenge"
+	uploadFilePath      = "/api/v0/file/upload_file"
+	fetchFilesPath      = "/api/v0/file/fetch_files"
 	defaultTimeout      = 60 * time.Second
 	pageSize            = 40
 	authFailedBizCode   = 40003

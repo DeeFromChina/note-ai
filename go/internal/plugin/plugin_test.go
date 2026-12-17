@@ -1958,3 +1958,78 @@ func TestNonOfficialPluginCannotDeclarePrivilegedPermission(t *testing.T) {
 		t.Error("plugin must not be installed when it declares a privileged permission")
 	}
 }
+
+func TestRestartRunningAfterInstallRestartsSidecar(t *testing.T) {
+	dir := t.TempDir()
+	pluginRoot := filepath.Join(dir, "plugins", "note-ai.demo")
+	if err := os.MkdirAll(filepath.Join(pluginRoot, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestRaw := `{
+		"id": "note-ai.demo",
+		"name": "演示插件",
+		"version": "1.0.0",
+		"runtime": {"transport": "tcp", "entry": "bin/sidecar"}
+	}`
+	if err := os.WriteFile(filepath.Join(pluginRoot, "plugin.json"), []byte(manifestRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecarBytes, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginRoot, "bin", "sidecar"), sidecarBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeState(pluginRoot, State{ID: "note-ai.demo", Owner: "local", Enabled: true, Settings: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	registry, err := NewRegistry(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(registry, "1.0.0")
+	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	first, err := supervisor.Start(ctx, "note-ai.demo", "local")
+	if err != nil {
+		t.Fatalf("start plugin: %v", err)
+	}
+	defer supervisor.Shutdown()
+
+	api.restartRunningAfterInstall(ctx, "note-ai.demo", "local")
+
+	second, running := supervisor.Get("note-ai.demo")
+	if !running {
+		t.Fatalf("sidecar should be running after restart")
+	}
+	if second == first {
+		t.Fatalf("sidecar should be restarted as a new runtime, got the same instance")
+	}
+	if first.cmd != nil && first.cmd.Process != nil && second.cmd != nil && second.cmd.Process != nil &&
+		first.cmd.Process.Pid == second.cmd.Process.Pid {
+		t.Fatalf("sidecar process should be restarted, pid unchanged: %d", first.cmd.Process.Pid)
+	}
+}
+
+func TestRestartRunningAfterInstallNoopWhenNotRunning(t *testing.T) {
+	registry, err := NewRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := NewSupervisor(registry, "1.0.0")
+	api := NewAPI(registry, supervisor, func(*http.Request) string { return "local" })
+
+	api.restartRunningAfterInstall(context.Background(), "note-ai.not-running", "local")
+
+	if _, running := supervisor.Get("note-ai.not-running"); running {
+		t.Fatalf("sidecar must not be started when it was not running before install")
+	}
+}

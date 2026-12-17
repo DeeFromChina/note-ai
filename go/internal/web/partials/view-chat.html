@@ -17,8 +17,15 @@
                 <label class="composer-label" for="message-input">继续追问、拆解、深入一个主题</label>
                 <div class="composer-sources" id="composer-sources" hidden></div>
                 <textarea id="message-input" placeholder="例如：请从用户群体、商业模式和竞争格局三个方向继续分析这个主题" rows="4"></textarea>
+                <div class="composer-attachments" id="composer-attachments" hidden></div>
                 <div class="composer-actions">
                   <p id="status-text">等待提问</p>
+                  <button class="upload-button" id="upload-button" type="button" aria-label="上传文件" title="上传文件">
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                      <path d="M21.44 11.05 12.25 20.24a6 6 0 0 1-8.49-8.49l8.57-8.57a4 4 0 0 1 5.66 5.66l-8.6 8.6a2 2 0 0 1-2.83-2.83l8.49-8.48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+                    </svg>
+                  </button>
+                  <input type="file" id="file-input" multiple hidden>
                   <div class="composer-toggles">
                     <button class="toggle-pill" id="toggle-thinking" type="button" aria-pressed="false" title="让模型先展开推理再作答">思考</button>
                     <button class="toggle-pill" id="toggle-search" type="button" aria-pressed="false" title="允许模型联网检索资料">联网</button>
@@ -102,6 +109,7 @@
       <template id="message-template">
         <article class="message">
           <div class="message-role"></div>
+          <div class="message-attachments" hidden></div>
           <div class="thinking-block" hidden>
             <button class="thinking-toggle" type="button" aria-expanded="false">
               <span class="thinking-chevron" aria-hidden="true">▸</span>
@@ -111,6 +119,7 @@
           </div>
           <div class="message-bubble"></div>
           <div class="message-actions">
+            <span class="message-time"></span>
             <button class="message-copy" type="button" aria-label="复制内容" title="复制内容">
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
                 <rect x="9" y="9" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"></rect>

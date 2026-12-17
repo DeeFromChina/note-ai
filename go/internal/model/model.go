@@ -17,9 +17,20 @@ func UTCNowISO() string {
 }
 
 type ChatMessage struct {
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	CreatedAt string `json:"created_at"`
+	Role        string       `json:"role"`
+	Content     string       `json:"content"`
+	CreatedAt   string       `json:"created_at"`
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Attachment 是消息附件的元数据；文件本体由 DeepSeek 侧持有，本地仅存引用。
+type Attachment struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	IsImage bool   `json:"is_image"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 }
 
 type OutlineNode struct {

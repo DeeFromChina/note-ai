@@ -366,6 +366,13 @@ func (i *Importer) importOne(chatSessionID, localID, title string, owner *string
 		return ErrEmptySession
 	}
 
+	// 重新导入已存在的本地会话时，保留用户重命名后的标题，避免被服务端默认标题覆盖。
+	if i.sessionStore.MessageCount(localID) > 0 {
+		if localTitle := strings.TrimSpace(i.sessionStore.LoadRecord(localID).Title); localTitle != "" {
+			title = localTitle
+		}
+	}
+
 	if _, err := i.sessionStore.Save(localID, messages, &title, owner, updatedAt); err != nil {
 		return err
 	}

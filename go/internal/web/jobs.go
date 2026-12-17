@@ -8,14 +8,15 @@ import (
 )
 
 type jobState struct {
-	Status     string
-	Error      string
-	Code       string
-	Result     any
-	Port       int
-	HasBearer  bool
-	HasCookie  bool
-	FinishedAt time.Time
+	Status           string
+	Error            string
+	Code             string
+	Result           any
+	Port             int
+	HasBearer        bool
+	HasCookie        bool
+	IdentityVerified bool
+	FinishedAt       time.Time
 }
 
 type jobManager struct {

@@ -671,6 +671,14 @@ macOS 策略的实际效果（默认放行 + 精确屏蔽）：
 - 插件包目录**只读**：便于侧车加载自身资源，但写入一律不给，防止自我篡改。
 - Unix Socket 文件单独放行写与绑定（该文件物理上位于被屏蔽的目录下，必须显式放开）。
 
+**setuid 系统工具在沙箱内无法执行**：macOS 内核不允许沙箱进程 `exec` setuid 二进制（setuid 会提权到 root、破坏沙箱边界，属内核级防提权，SBPL 策略无法放行）。典型例子是 `/bin/ps`（macOS 上为 setuid root），侧车直接调用会得到 `Operation not permitted`。这不是宿主策略刻意拦截，也无法通过改策略放开。
+
+因此插件若要枚举进程，请改用非 setuid 的方式，它们走 `process-info` 类系统调用、沙箱默认放行：
+
+- Go：`github.com/shirou/gopsutil/v3/process`，或直接调 `proc_listpids` / `proc_pidinfo`（libproc）。
+- Python：`psutil.process_iter()`（psutil 的 C 扩展直接读 libproc，不 exec `ps`）。
+- 也可用 `/usr/sbin/lsof`（非 setuid，实测在沙箱内可正常列出进程 FD）。
+
 排障用开关：设置环境变量 `NOTE_AI_PLUGIN_SANDBOX=off`（或 `0` / `false` / `no`）可关闭沙箱，此时边界只靠网关约束。**这个开关只用于定位问题，不要在产品环境打开。**
 
 ### 8.2 前端资源的访问规则
@@ -751,7 +759,7 @@ python3 tools/e2e_plugin_ui.py <宿主地址> <插件包路径>
 |---|---|
 | FR-PLUGIN-01 | 三种安装入口（中心 / 地址 / 上传）都能装上；来源与信任标记在列表可见 |
 | FR-PLUGIN-02 | 若走插件中心，中心目录必须给出 `download_sha256`，否则装不上（这是宿主行为，插件侧只需保证包不被改动） |
-| FR-PLUGIN-03 | 升级同 id 新包后，设置、权限、用户数据全部还在 |
+| FR-PLUGIN-03 | 升级同 id 新包后，设置、权限、用户数据全部还在；宿主会在升级后自动重启正在运行的侧车以加载新代码（未运行则保持惰性，首次请求才拉起） |
 | FR-PLUGIN-04 | 包里不含 `..` 路径、不指向包外软链 |
 | FR-PLUGIN-05 | 侧车能通过健康检查；被杀掉后能自动重启；不出现连续崩溃 |
 | FR-PLUGIN-06 | 侧车不读写宿主数据目录，只读写 `NOTE_AI_PLUGIN_DATA_DIR` |

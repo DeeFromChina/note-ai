@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"noteai/internal/chat"
 	"noteai/internal/deepseek"
+	"noteai/internal/model"
 	"noteai/internal/responses"
 )
 
@@ -36,7 +38,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		sessionID = time.Now().Format("session-20060102-150405")
 	}
 	message := strings.TrimSpace(asText(payload["message"]))
-	if message == "" {
+	if message == "" && len(attachmentsFromPayload(payload["attachments"])) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "message is required"})
 		return
 	}
@@ -46,7 +48,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.llmChat().Ask(sessionID, message, user)
+	result, err := s.llmChat().AskStream(sessionID, message, user, chatOptionsFromPayload(payload), chat.StreamCallbacks{})
 	if err != nil {
 		s.writeChatError(w, err)
 		return
@@ -55,10 +57,67 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 }
 
 func chatOptionsFromPayload(payload map[string]any) deepseek.CompletionOptions {
+	attachments := attachmentsFromPayload(payload["attachments"])
 	return deepseek.CompletionOptions{
 		ThinkingEnabled: asBool(payload["thinking"]),
 		SearchEnabled:   asBool(payload["search"]),
+		FileIDs:         attachmentIDs(attachments),
+		Attachments:     attachments,
 	}
+}
+
+func attachmentsFromPayload(value any) []model.Attachment {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	result := make([]model.Attachment, 0, len(items))
+	for _, item := range items {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := strings.TrimSpace(asText(obj["id"]))
+		if id == "" {
+			continue
+		}
+		result = append(result, model.Attachment{
+			ID:      id,
+			Name:    strings.TrimSpace(asText(obj["name"])),
+			Size:    asInt64(obj["size"]),
+			IsImage: asBool(obj["is_image"]),
+			Width:   int(asInt64(obj["width"])),
+			Height:  int(asInt64(obj["height"])),
+		})
+	}
+	return result
+}
+
+func attachmentIDs(attachments []model.Attachment) []string {
+	ids := make([]string, 0, len(attachments))
+	for _, a := range attachments {
+		if a.ID != "" {
+			ids = append(ids, a.ID)
+		}
+	}
+	return ids
+}
+
+func asInt64(value any) int64 {
+	switch item := value.(type) {
+	case json.Number:
+		number, err := item.Int64()
+		if err == nil {
+			return number
+		}
+	case float64:
+		return int64(item)
+	case int64:
+		return item
+	case int:
+		return int64(item)
+	}
+	return 0
 }
 
 func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, sessionID, message, user string, options deepseek.CompletionOptions) {
@@ -70,7 +129,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request, sessionID, m
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		result, err := service.Ask(sessionID, message, user)
+		result, err := service.AskStream(sessionID, message, user, options, chat.StreamCallbacks{})
 		if err != nil {
 			s.writeChatError(w, err)
 			return

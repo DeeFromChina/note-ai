@@ -150,6 +150,8 @@ async function switchDeepseekAccount(account) {
     if (!response.ok) throw new Error(payload.error || "切换失败");
     renderAccountStatus(payload);
     renderAccountMenu(payload);
+    createFreshSession();
+    await refreshSessions();
     setBusy(false, "已切换账号，正在重新导入历史...");
     state.autoSyncStarted = false;
     await autoSyncDeepseekHistory();
@@ -338,7 +340,13 @@ async function pollBrowserLogin(jobId, options = {}) {
     } catch (error) {
       return { status: "failed", error: error.message || "登录状态读取失败" };
     }
-    if (payload.status === "success") return { status: "success" };
+    if (payload.status === "success") {
+      return {
+        status: "success",
+        identity_verified: payload.identity_verified !== false,
+        notice: payload.notice || "",
+      };
+    }
     if (payload.status === "failed") {
       return { status: "failed", error: payload.error || "浏览器登录失败" };
     }
@@ -367,14 +375,18 @@ async function rebindAccount() {
     setAccountLoading(true, "正在同步历史会话...");
     const sync = await runHistorySync({ silent: true });
     await refreshAccountMenu();
+    const identityNotice = outcome.identity_verified === false
+      ? (outcome.notice || "账号身份暂未验证成功，可稍后重新绑定（不影响当前使用）")
+      : "";
     if (sync.status === "success") {
       const result = sync.result || {};
       const total = result.total_web_sessions || 0;
       const imported = result.imported_count || 0;
-      setStatus(total ? `账号已重新绑定，已同步 ${total} 个会话（新增 ${imported} 个）` : "账号已重新绑定，暂无历史会话");
+      const base = total ? `账号已重新绑定，已同步 ${total} 个会话（新增 ${imported} 个）` : "账号已重新绑定，暂无历史会话";
+      setStatus(identityNotice ? `${base}；${identityNotice}` : base);
       return;
     }
-    setStatus(sync.error || "账号已重新绑定，但历史会话同步未完成");
+    setStatus([identityNotice, sync.error].filter(Boolean).join("；") || "账号已重新绑定，但历史会话同步未完成");
   } catch (error) {
     setStatus(error.message || "重新绑定失败");
   } finally {

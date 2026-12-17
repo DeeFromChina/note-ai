@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -202,6 +203,19 @@ func (a *API) handlePlugins(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// restartRunningAfterInstall 在安装（含升级）成功后，若该插件侧车正在运行，
+// 先停再起，让侧车加载新代码；未运行则不动，保留惰性启动语义。
+// 重启失败不回滚安装，只把错误记录到插件卡片。
+func (a *API) restartRunningAfterInstall(ctx context.Context, id, owner string) {
+	if _, running := a.sup.Get(id); !running {
+		return
+	}
+	a.sup.Stop(id)
+	if _, err := a.sup.Start(ctx, id, owner); err != nil {
+		a.registry.MarkError(id, "restart after install failed: "+err.Error())
+	}
+}
+
 func (a *API) handleInstall(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		a.handleInstallUpload(w, r)
@@ -236,6 +250,7 @@ func (a *API) handleInstall(w http.ResponseWriter, r *http.Request) {
 		a.writeInstallError(w, err)
 		return
 	}
+	a.restartRunningAfterInstall(r.Context(), installed.Manifest.ID, a.owner(r))
 	_, running := a.sup.Get(installed.Manifest.ID)
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(installed, running)})
 }
@@ -313,6 +328,7 @@ func (a *API) handleInstallUpload(w http.ResponseWriter, r *http.Request) {
 		a.writeInstallError(w, err)
 		return
 	}
+	a.restartRunningAfterInstall(r.Context(), installed.Manifest.ID, a.owner(r))
 	_, running := a.sup.Get(installed.Manifest.ID)
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(installed, running)})
 }
@@ -391,6 +407,7 @@ func (a *API) handleInstallFromURL(w http.ResponseWriter, r *http.Request, targe
 		a.writeInstallError(w, err)
 		return
 	}
+	a.restartRunningAfterInstall(r.Context(), installed.Manifest.ID, a.owner(r))
 	_, running := a.sup.Get(installed.Manifest.ID)
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(installed, running)})
 }
@@ -658,6 +675,7 @@ func (a *API) handleInstallFromCenter(w http.ResponseWriter, r *http.Request) {
 		a.writeInstallError(w, err)
 		return
 	}
+	a.restartRunningAfterInstall(r.Context(), installed.Manifest.ID, a.owner(r))
 	_, running := a.sup.Get(installed.Manifest.ID)
 	writeBridgeJSON(w, http.StatusOK, map[string]any{"plugin": buildPluginView(installed, running)})
 }

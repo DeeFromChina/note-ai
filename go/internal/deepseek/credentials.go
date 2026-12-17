@@ -197,6 +197,21 @@ func (s *CredentialStore) Load() (Credentials, bool) {
 	return credentials, true
 }
 
+// LoadByKey 按账号 key（fingerprint）返回凭据，供启动期补测指定账号身份。
+// key 不存在或凭据未配置时返回 false。
+func (s *CredentialStore) LoadByKey(key string) (Credentials, bool) {
+	payload := s.read()
+	entry, ok := payload.Accounts[key]
+	if !ok {
+		return Credentials{}, false
+	}
+	credentials := credentialsFrom(entry)
+	if !credentials.IsConfigured() {
+		return Credentials{}, false
+	}
+	return credentials, true
+}
+
 func (s *CredentialStore) ActiveKey() string {
 	return s.read().Active
 }
@@ -209,6 +224,17 @@ func (s *CredentialStore) ActiveLabel() string {
 func (s *CredentialStore) ActiveIdentity() string {
 	payload := s.read()
 	return payload.Accounts[payload.Active].Identity
+}
+
+// AccountIdentities 返回所有账号的 fingerprint → identity 映射。
+// identity 为空的账号也会出现在映射中（值为空串），供调用方判断是否需要归并。
+func (s *CredentialStore) AccountIdentities() map[string]string {
+	payload := s.read()
+	out := make(map[string]string, len(payload.Accounts))
+	for key, entry := range payload.Accounts {
+		out[key] = strings.TrimSpace(entry.Identity)
+	}
+	return out
 }
 
 func (s *CredentialStore) ListAccounts() []AccountSummary {

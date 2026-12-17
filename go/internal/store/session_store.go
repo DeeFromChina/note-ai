@@ -28,6 +28,7 @@ const (
 	LegacyOwnerDir   = "_local"
 	DefaultPageSize  = 50
 	maxPreviewRunes  = 80
+	titleRunes       = 30
 )
 
 var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -67,25 +68,27 @@ type MetaPatch struct {
 }
 
 type segmentLine struct {
-	Seq       int64  `json:"seq"`
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	CreatedAt string `json:"created_at"`
+	Seq         int64              `json:"seq"`
+	Role        string             `json:"role"`
+	Content     string             `json:"content"`
+	CreatedAt   string             `json:"created_at"`
+	Attachments []model.Attachment `json:"attachments,omitempty"`
 }
 
 type SeqMessage struct {
-	Seq       int64  `json:"seq"`
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	CreatedAt string `json:"created_at"`
+	Seq         int64              `json:"seq"`
+	Role        string             `json:"role"`
+	Content     string             `json:"content"`
+	CreatedAt   string             `json:"created_at"`
+	Attachments []model.Attachment `json:"attachments,omitempty"`
 }
 
 func (m SeqMessage) ToMessage() model.ChatMessage {
-	return model.ChatMessage{Role: m.Role, Content: m.Content, CreatedAt: m.CreatedAt}
+	return model.ChatMessage{Role: m.Role, Content: m.Content, CreatedAt: m.CreatedAt, Attachments: m.Attachments}
 }
 
 func (l segmentLine) toMessage() model.ChatMessage {
-	return model.ChatMessage{Role: l.Role, Content: l.Content, CreatedAt: l.CreatedAt}
+	return model.ChatMessage{Role: l.Role, Content: l.Content, CreatedAt: l.CreatedAt, Attachments: l.Attachments}
 }
 
 type segmentInfo struct {
@@ -411,10 +414,11 @@ func (s *SessionStore) LoadPageSeq(sessionID string, beforeSeq int64, limit int)
 	for index := range collected {
 		line := collected[index]
 		records[len(collected)-1-index] = SeqMessage{
-			Seq:       line.Seq,
-			Role:      line.Role,
-			Content:   line.Content,
-			CreatedAt: line.CreatedAt,
+			Seq:         line.Seq,
+			Role:        line.Role,
+			Content:     line.Content,
+			CreatedAt:   line.CreatedAt,
+			Attachments: line.Attachments,
 		}
 	}
 
@@ -453,10 +457,11 @@ func (s *SessionStore) LoadRange(sessionID string, afterSeq int64, limit int) ([
 				return nil
 			}
 			collected = append(collected, SeqMessage{
-				Seq:       line.Seq,
-				Role:      line.Role,
-				Content:   line.Content,
-				CreatedAt: line.CreatedAt,
+				Seq:         line.Seq,
+				Role:        line.Role,
+				Content:     line.Content,
+				CreatedAt:   line.CreatedAt,
+				Attachments: line.Attachments,
 			})
 			if limit > 0 && len(collected) >= limit {
 				return errStopScan
@@ -568,7 +573,7 @@ func (s *SessionStore) appendLocked(dir string, meta *SessionMeta, messages []mo
 	seq := meta.LastSeq
 	for _, message := range messages {
 		seq++
-		line := segmentLine{Seq: seq, Role: message.Role, Content: message.Content, CreatedAt: message.CreatedAt}
+		line := segmentLine{Seq: seq, Role: message.Role, Content: message.Content, CreatedAt: message.CreatedAt, Attachments: message.Attachments}
 		encoded, err := json.Marshal(line)
 		if err != nil {
 			return err
@@ -623,9 +628,12 @@ func (s *SessionStore) Save(sessionID string, messages []model.ChatMessage, titl
 	defer s.mu.Unlock()
 
 	ownerName := ""
+	var existing *SessionMeta
 	if dir, ok := s.resolveDir(valid); ok {
 		if meta, err := readMeta(dir); err == nil {
 			ownerName = meta.Owner
+			copied := meta
+			existing = &copied
 		}
 	}
 	if owner != nil && strings.TrimSpace(*owner) != "" {
@@ -651,6 +659,13 @@ func (s *SessionStore) Save(sessionID string, messages []model.ChatMessage, titl
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if existing != nil {
+		// 重写会话时保留置顶状态与原始创建时间，避免丢失用户自定义数据。
+		meta.Pinned = existing.Pinned
+		if existing.CreatedAt != "" {
+			meta.CreatedAt = existing.CreatedAt
+		}
+	}
 	if title != nil {
 		meta.Title = strings.TrimSpace(*title)
 	}
@@ -660,7 +675,11 @@ func (s *SessionStore) Save(sessionID string, messages []model.ChatMessage, titl
 	if err := writeMeta(tmp, meta); err != nil {
 		return "", err
 	}
-	if err := s.appendLocked(tmp, &meta, messages, MetaPatch{}); err != nil {
+	patch := MetaPatch{}
+	if updatedAt != nil && *updatedAt != "" {
+		patch.UpdatedAt = updatedAt
+	}
+	if err := s.appendLocked(tmp, &meta, messages, patch); err != nil {
 		return "", err
 	}
 
@@ -690,7 +709,25 @@ func (s *SessionStore) GetTitle(sessionID string) string {
 	if !ok {
 		return ""
 	}
-	return strings.TrimSpace(meta.Title)
+	if title := strings.TrimSpace(meta.Title); title != "" {
+		return title
+	}
+	return s.FirstQuestionTitle(sessionID)
+}
+
+// FirstQuestionTitle 从会话首条用户消息提取标题，用于 meta.Title 为空的历史会话兜底。
+func (s *SessionStore) FirstQuestionTitle(sessionID string) string {
+	records, err := s.LoadRange(sessionID, 0, 2)
+	if err != nil {
+		return ""
+	}
+	for _, record := range records {
+		if record.Role != "user" {
+			continue
+		}
+		return truncateRunes(strings.TrimSpace(record.Content), titleRunes)
+	}
+	return ""
 }
 
 func (s *SessionStore) SetTitle(sessionID, title string) (string, error) {

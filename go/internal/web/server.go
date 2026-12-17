@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -121,6 +122,42 @@ func NewServer(settings config.Settings) (*Server, error) {
 
 	s.mux = s.buildMux()
 	return s, nil
+}
+
+// identityProbe 探测指定凭据的账号身份，返回 identity、label 与 verified。
+// 抽象为函数类型，便于启动期补测逻辑在单测中注入假探测函数。
+type identityProbe func(credentials deepseek.Credentials) (identity, label string, verified bool)
+
+// BackfillIdentities 启动后后台补测 identity 为空的账号身份。
+// 探测成功则回填 identity 并把历史数据从 fingerprint 目录归并到身份目录；
+// 失败静默跳过，下次启动再试。供服务启动后异步调用，不阻塞启动流程。
+func (s *Server) BackfillIdentities() {
+	s.backfillIdentities(s.probeAccountIdentity)
+}
+
+func (s *Server) backfillIdentities(probe identityProbe) {
+	for key, identity := range s.credentialStore.AccountIdentities() {
+		if identity != "" {
+			continue
+		}
+		credentials, ok := s.credentialStore.LoadByKey(key)
+		if !ok {
+			continue
+		}
+		detected, _, verified := probe(credentials)
+		if !verified || detected == "" || detected == key {
+			continue
+		}
+		if err := s.credentialStore.SetIdentity(key, detected); err != nil {
+			log.Printf("backfill identity %s: %v", key, err)
+			continue
+		}
+		if err := store.MigrateOwnerAlias(s.settings.DataDir, key, detected); err != nil {
+			log.Printf("migrate owner alias %s -> %s: %v", key, detected, err)
+			continue
+		}
+		log.Printf("backfilled identity %s -> %s", key, detected)
+	}
 }
 
 // SetPluginHostURL 在监听端口确定后告知插件运行时宿主网关地址。
@@ -355,6 +392,7 @@ func (s *Server) buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/deepseek/login/", s.handleDeepseekLoginJob)
 	mux.HandleFunc("/api/session/", s.handleSession)
 	mux.HandleFunc("/api/chat", s.handleChat)
+	mux.HandleFunc("/api/files", s.handleFileUpload)
 	mux.HandleFunc("/api/composer/pending", s.handleComposerPending)
 	mux.HandleFunc("/api/llm/config", s.handleLLMConfig)
 	mux.HandleFunc("/api/llm/models", s.handleLLMModels)

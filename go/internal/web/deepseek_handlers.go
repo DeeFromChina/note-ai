@@ -56,7 +56,7 @@ func (s *Server) handleDeepseekCredentials(w http.ResponseWriter, r *http.Reques
 			Bearer:    bearer,
 			UserAgent: strings.TrimSpace(payload.UserAgent),
 		}
-		identity, detectedLabel := s.probeAccountIdentity(credentials)
+		identity, detectedLabel, verified := s.probeAccountIdentity(credentials)
 		label := strings.TrimSpace(payload.Label)
 		if label == "" {
 			label = detectedLabel
@@ -66,7 +66,12 @@ func (s *Server) handleDeepseekCredentials(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		s.resetDeepseek()
-		writeJSON(w, http.StatusOK, s.okWithStatus())
+		status := s.okWithStatus()
+		if !verified {
+			status["identity_verified"] = false
+			status["notice"] = "凭据已保存，但账号身份暂未验证成功，可稍后重试或重新绑定"
+		}
+		writeJSON(w, http.StatusOK, status)
 	case http.MethodDelete:
 		s.credentialStore.Remove("")
 		s.resetDeepseek()
@@ -326,7 +331,7 @@ func (s *Server) runBrowserLogin(jobID string, port int, timeout float64, headle
 		})
 		return
 	}
-	identity, label := s.probeAccountIdentity(result.Credentials)
+	identity, label, verified := s.probeAccountIdentity(result.Credentials)
 	if _, err := s.credentialStore.SaveWithIdentity(result.Credentials, label, identity); err != nil {
 		s.jobs.finishLogin(jobID, &jobState{
 			Status: "failed",
@@ -337,20 +342,47 @@ func (s *Server) runBrowserLogin(jobID string, port int, timeout float64, headle
 	}
 	s.resetDeepseek()
 	s.jobs.finishLogin(jobID, &jobState{
-		Status:    "success",
-		Port:      result.Port,
-		HasBearer: strings.TrimSpace(result.Credentials.Bearer) != "",
-		HasCookie: strings.TrimSpace(result.Credentials.Cookie) != "",
+		Status:           "success",
+		Port:             result.Port,
+		HasBearer:        strings.TrimSpace(result.Credentials.Bearer) != "",
+		HasCookie:        strings.TrimSpace(result.Credentials.Cookie) != "",
+		IdentityVerified: verified,
 	})
 }
 
-func (s *Server) probeAccountIdentity(credentials deepseek.Credentials) (string, string) {
-	client := deepseek.NewClient(credentials, s.settings.TimeoutSeconds)
-	profile, err := client.VerifyCredentials()
-	if err != nil {
-		return "", ""
+const (
+	// identityProbeAttempts 绑定/补测时身份探测的最大尝试次数。
+	identityProbeAttempts = 3
+	// identityProbeTimeoutSeconds 身份探测专用超时，比全局请求超时更短，
+	// 避免重试放大绑定/启动的等待时间。
+	identityProbeTimeoutSeconds = 15
+)
+
+// probeAccountIdentity 探测账号身份，失败自动重试（最多 identityProbeAttempts 次）。
+// 返回 identity、label 与 verified（是否探测成功）。探测失败不阻断调用方保存凭据，
+// identity 留空，由启动期补测兜底。
+func (s *Server) probeAccountIdentity(credentials deepseek.Credentials) (identity, label string, verified bool) {
+	client := deepseek.NewClient(credentials, identityProbeTimeoutSeconds)
+	profile, ok := probeIdentityWithRetries(client.VerifyCredentials)
+	if !ok {
+		return "", "", false
 	}
-	return accountIdentityFromProfile(profile), accountLabelFromProfile(profile)
+	return accountIdentityFromProfile(profile), accountLabelFromProfile(profile), true
+}
+
+// probeIdentityWithRetries 对探测函数做最多 identityProbeAttempts 次重试，失败退避 1s/2s。
+// 返回最后一次成功的 profile；全部失败返回 ok=false。抽成纯函数便于单测覆盖重试次数。
+func probeIdentityWithRetries(probe func() (map[string]any, error)) (profile map[string]any, ok bool) {
+	for attempt := 1; attempt <= identityProbeAttempts; attempt++ {
+		profile, err := probe()
+		if err == nil {
+			return profile, true
+		}
+		if attempt < identityProbeAttempts {
+			time.Sleep(time.Duration(attempt) * time.Second)
+		}
+	}
+	return nil, false
 }
 
 func (s *Server) handleDeepseekLoginStatus(w http.ResponseWriter, jobID string) {
@@ -373,6 +405,10 @@ func loginStatusPayload(job *jobState) map[string]any {
 	case "success":
 		payload["has_bearer"] = job.HasBearer
 		payload["has_cookie"] = job.HasCookie
+		payload["identity_verified"] = job.IdentityVerified
+		if !job.IdentityVerified {
+			payload["notice"] = "账号已登录，但身份暂未验证成功，可稍后重试或重新绑定"
+		}
 	}
 	return payload
 }

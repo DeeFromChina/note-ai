@@ -55,6 +55,28 @@ func TestChatEndpointRejectsEmptyMessage(t *testing.T) {
 	}
 }
 
+func TestChatEndpointAllowsAttachmentsOnly(t *testing.T) {
+	server := newTestServer(t)
+	activateTestAccount(t, server, "tester")
+	server.chatAnswerer = stubStreamingAnswerer{
+		reply:  "已收到附件",
+		chunks: []string{"已收到附件"},
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat",
+		strings.NewReader(`{"session_id":"session-att","message":"","stream":true,"attachments":[{"id":"file-1","name":"a.png","size":10}]}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200 for attachments-only message, got %d (%s)", recorder.Code, recorder.Body.String())
+	}
+	if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("unexpected content type: %q", contentType)
+	}
+}
+
 func TestChatEndpointRequiresLogin(t *testing.T) {
 	server := newTestServer(t)
 	status, payload := doJSON(t, server.Handler(), http.MethodPost, "/api/chat", `{"message":"hi"}`)

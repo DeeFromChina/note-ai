@@ -25,16 +25,37 @@ func MigrateLegacyOwner(dataDir, owner string) error {
 	if target == legacyLocalDir {
 		return nil
 	}
-	if err := migrateLegacySessions(dataDir, owner, target); err != nil {
-		return err
-	}
-	return migrateLegacyTopics(dataDir, target)
+	return migrateOwnerDir(dataDir, legacyLocalDir, target, owner)
 }
 
-func migrateLegacySessions(dataDir, owner, target string) error {
+// MigrateOwnerAlias 把 fromOwner 目录下的会话与主题归并到 toOwner 目录，
+// 用于账号身份标识从 fingerprint 升级为 identity 时的数据归属迁移。
+// 幂等性：源目录不存在或已空时直接返回；目标已存在同名项时跳过不覆盖。
+func MigrateOwnerAlias(dataDir, fromOwner, toOwner string) error {
+	fromOwner = strings.TrimSpace(fromOwner)
+	toOwner = strings.TrimSpace(toOwner)
+	if fromOwner == "" || toOwner == "" || fromOwner == toOwner {
+		return nil
+	}
+	return migrateOwnerDir(dataDir, ownerDirName(fromOwner), ownerDirName(toOwner), toOwner)
+}
+
+// migrateOwnerDir 把 fromDir 目录下的会话与主题归并到 toDir 目录，
+// 会话 meta.json 的 owner 字段更新为 newOwner。
+func migrateOwnerDir(dataDir, fromDir, toDir, newOwner string) error {
+	if fromDir == toDir {
+		return nil
+	}
+	if err := migrateOwnerSessions(dataDir, fromDir, toDir, newOwner); err != nil {
+		return err
+	}
+	return migrateOwnerTopics(dataDir, fromDir, toDir)
+}
+
+func migrateOwnerSessions(dataDir, fromDir, toDir, newOwner string) error {
 	base := dataformat.SessionsDir(dataDir)
-	src := filepath.Join(base, legacyLocalDir)
-	dst := filepath.Join(base, target)
+	src := filepath.Join(base, fromDir)
+	dst := filepath.Join(base, toDir)
 
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -55,9 +76,9 @@ func migrateLegacySessions(dataDir, owner, target string) error {
 			// 目标已存在同名会话，跳过不覆盖，避免覆盖新数据。
 			continue
 		}
-		// 先改 meta.json 的 owner，再移动目录：即使移动失败，数据仍留在 local 目录，
+		// 先改 meta.json 的 owner，再移动目录：即使移动失败，数据仍留在源目录，
 		// 下次启动会重试，不会丢数据。
-		if err := reownSessionMeta(srcDir, owner); err != nil {
+		if err := reownSessionMeta(srcDir, newOwner); err != nil {
 			// meta 损坏的会话跳过，保留原数据待人工处理。
 			continue
 		}
@@ -68,7 +89,7 @@ func migrateLegacySessions(dataDir, owner, target string) error {
 			return err
 		}
 	}
-	// 清理空的 local 目录；残留空目录无害，忽略错误。
+	// 清理空的源目录；残留空目录无害，忽略错误。
 	_ = os.Remove(src)
 	return nil
 }
@@ -82,10 +103,10 @@ func reownSessionMeta(dir, owner string) error {
 	return writeMeta(dir, meta)
 }
 
-func migrateLegacyTopics(dataDir, target string) error {
+func migrateOwnerTopics(dataDir, fromDir, toDir string) error {
 	base := dataformat.TopicsDir(dataDir)
-	src := filepath.Join(base, legacyLocalDir)
-	dst := filepath.Join(base, target)
+	src := filepath.Join(base, fromDir)
+	dst := filepath.Join(base, toDir)
 
 	entries, err := os.ReadDir(src)
 	if err != nil {

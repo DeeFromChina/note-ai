@@ -7,6 +7,8 @@ const PANEL_MAX_RATIO = 0.72;
 const CHAT_MAIN_MIN_WIDTH = 575;
 const PANEL_ACCENT = "#4d6bfe";
 const PANEL_ACTIVE_TAB_KEY = "note-ai.ui.panel-active-tab";
+const PANEL_WIDTH_KEY = "note-ai.ui.panel-width";
+const PANEL_SEEN_IDS_KEY = "note-ai.ui.panel-seen-ids";
 // 插件中心（宿主内置固定页签）的常量、页签规则与页面生成在 plugins-center.js。
 
 // pluginViewsForPanel 只列「安装后自动开页签」的视图，即清单声明 mount 为 panel 的那些。
@@ -75,6 +77,41 @@ function storedPanelActiveTab() {
     return window.localStorage.getItem(PANEL_ACTIVE_TAB_KEY) || "";
   } catch (error) {
     return "";
+  }
+}
+
+function persistPanelWidth(width) {
+  try {
+    window.localStorage.setItem(PANEL_WIDTH_KEY, String(Math.round(width)));
+  } catch (error) {
+    // storage may be unavailable in private mode; width still works per session
+  }
+}
+
+function storedPanelWidth() {
+  try {
+    const value = Number(window.localStorage.getItem(PANEL_WIDTH_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
+function storedPanelSeenIds() {
+  try {
+    const raw = window.localStorage.getItem(PANEL_SEEN_IDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function persistPanelSeenIds(ids) {
+  try {
+    window.localStorage.setItem(PANEL_SEEN_IDS_KEY, JSON.stringify(ids));
+  } catch (error) {
+    // storage may be unavailable in private mode; seen-set still works per session
   }
 }
 
@@ -513,6 +550,15 @@ function syncPluginPanel() {
   if (!resizer || !browser) return;
   resizer.hidden = false;
   browser.hidden = false;
+  // 面板宽度须等 appShell 显示（enterApp 后）再恢复，否则隐藏状态下量宽为 0 会把宽度 clamp 到最小值。
+  if (pluginRuntime.pluginsLoaded && !pluginRuntime.panelWidthRestored) {
+    pluginRuntime.panelWidthRestored = true;
+    restorePanelWidth();
+  }
+  // 从本地恢复「已见过的 panel 页签」，避免刷新后把已装插件误判为「新安装」而强开页签。
+  if (!pluginRuntime.panelSeenIds.length && pluginRuntime.pluginsLoaded) {
+    pluginRuntime.panelSeenIds = storedPanelSeenIds();
+  }
   ensurePinnedPanelTab();
   const available = pluginViewsForPanel();
   const validIds = new Set(
@@ -522,7 +568,6 @@ function syncPluginPanel() {
   ensurePinnedPanelTab();
   // 刷新后恢复上次选中的页签：若持久化的 id 仍可打开，重建并激活它。
   const storedId = storedPanelActiveTab();
-  console.log("[panel-tab-persist]", JSON.stringify({ installed: pluginRuntime.installed.length, pluginsLoaded: pluginRuntime.pluginsLoaded, storedId, panelActiveId: state.panelActiveId, tabs: state.panelTabs.map((t) => t.id), valid: Array.from(validIds) }));
   if (storedId && !findPanelTab(storedId) && validIds.has(storedId)) {
     const parts = parsePanelTabId(storedId);
     const entry = pluginViewsOpenableInPanel().find(
@@ -537,21 +582,26 @@ function syncPluginPanel() {
       });
       setPanelActiveTab(storedId);
       pluginRuntime.panelSeenIds = Array.from(validIds);
+      persistPanelSeenIds(pluginRuntime.panelSeenIds);
       renderPanelTabs();
       renderPanelFrame();
       return;
     }
   }
   // 新出现的 panel 视图自动开一次页签：面板除插件中心外没有其他入口，
-  // 否则用户装完插件后没有任何办法打开它。
-  const fresh = available.filter(
-    (item) => !pluginRuntime.panelSeenIds.includes(panelTabId(item.pluginId, item.view.id))
-  );
-  pluginRuntime.panelSeenIds = Array.from(validIds);
-  if (fresh.length) {
-    const first = fresh[0];
-    openPanelTab(first.pluginId, first.view.id, { expand: false });
-    return;
+  // 否则用户装完插件后没有任何办法打开它。仅在插件列表加载完成后判断，
+  // 且「已见过」集合持久化到本地，刷新后不会把已装插件误判成「新安装」。
+  if (pluginRuntime.pluginsLoaded) {
+    const fresh = available.filter(
+      (item) => !pluginRuntime.panelSeenIds.includes(panelTabId(item.pluginId, item.view.id))
+    );
+    pluginRuntime.panelSeenIds = Array.from(validIds);
+    persistPanelSeenIds(pluginRuntime.panelSeenIds);
+    if (fresh.length) {
+      const first = fresh[0];
+      openPanelTab(first.pluginId, first.view.id, { expand: false });
+      return;
+    }
   }
   if (!activePanelTab()) {
     // 持久化的页签可能只是「插件列表尚未加载完」而暂未恢复；此时不覆盖持久化值，
@@ -729,6 +779,7 @@ function bindPluginResizer() {
   const endDrag = (event) => {
     if (!dragging) return;
     dragging = false;
+    persistPanelWidth(browser.getBoundingClientRect().width);
     if (event && resizer.hasPointerCapture && resizer.hasPointerCapture(event.pointerId)) {
       resizer.releasePointerCapture(event.pointerId);
     }
@@ -818,6 +869,21 @@ function bindPluginPanel() {
   }
 
   window.addEventListener("message", handlePanelMessage);
+}
+
+function restorePanelWidth() {
+  const saved = storedPanelWidth();
+  if (!saved) return;
+  const browser = elements.pluginBrowser;
+  if (!browser) return;
+  const stack = browser.parentElement;
+  const stackWidth = stack ? stack.getBoundingClientRect().width : window.innerWidth;
+  const resizer = elements.pluginResizer;
+  const room = stackWidth - CHAT_MAIN_MIN_WIDTH - (resizer ? resizer.offsetWidth : 0);
+  const max = Math.min(window.innerWidth * PANEL_MAX_RATIO, Math.max(room, 0));
+  const min = Math.min(PANEL_MIN_WIDTH, max);
+  const width = Math.max(min, Math.min(max, saved));
+  document.documentElement.style.setProperty("--browser-width", `${width}px`);
 }
 
 function initPluginPanel() {

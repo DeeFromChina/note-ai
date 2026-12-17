@@ -23,10 +23,14 @@ func BuildSessionSummaries(sessions *SessionStore, topics *TopicStore, owner str
 		title := strings.TrimSpace(meta.Title)
 		if title == "" {
 			if topicDoc != nil {
-				title = topicDoc.Title
-			} else {
-				title = meta.SessionID
+				title = strings.TrimSpace(topicDoc.Title)
 			}
+		}
+		if title == "" {
+			title = sessions.FirstQuestionTitle(meta.SessionID)
+		}
+		if title == "" {
+			title = meta.SessionID
 		}
 
 		updatedAt := LatestLocalActivity(meta.UpdatedAt, meta.LastMessageAt)

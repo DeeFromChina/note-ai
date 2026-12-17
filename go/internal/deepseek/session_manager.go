@@ -15,6 +15,7 @@ const (
 type DeepSeekReply struct {
 	Text          string
 	Thinking      string
+	Title         string
 	ChatSessionID string
 	MessageID     *int64
 	Generation    int
@@ -88,6 +89,7 @@ func (m *SessionManager) ask(localSessionID, question string, history []model.Ch
 	return DeepSeekReply{
 		Text:          result.Content,
 		Thinking:      result.Thinking,
+		Title:         result.Title,
 		ChatSessionID: updated.ChatSessionID,
 		MessageID:     updated.ParentMessageID,
 		Generation:    updated.Generation,
@@ -134,6 +136,7 @@ func (m *SessionManager) startGeneration(localSessionID, question string, histor
 		return DeepSeekReply{
 			Text:          result.Content,
 			Thinking:      result.Thinking,
+			Title:         result.Title,
 			ChatSessionID: link.ChatSessionID,
 			MessageID:     link.ParentMessageID,
 			Generation:    generation,

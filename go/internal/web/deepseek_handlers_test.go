@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -195,4 +196,85 @@ func TestCredentialsClearRemovesActiveAccountOnly(t *testing.T) {
 	if after["configured"] != true {
 		t.Fatalf("expected remaining account to stay configured: %v", after)
 	}
+}
+
+func TestProbeIdentityWithRetries(t *testing.T) {
+	t.Run("succeeds after retries", func(t *testing.T) {
+		calls := 0
+		profile, ok := probeIdentityWithRetries(func() (map[string]any, error) {
+			calls++
+			if calls < identityProbeAttempts {
+				return nil, errors.New("flaky")
+			}
+			return map[string]any{"user": map[string]any{"id": "uid-1"}}, nil
+		})
+		if !ok {
+			t.Fatal("expected success after retries")
+		}
+		if calls != identityProbeAttempts {
+			t.Fatalf("expected %d attempts, got %d", identityProbeAttempts, calls)
+		}
+		if profile == nil {
+			t.Fatal("expected profile on success")
+		}
+	})
+
+	t.Run("fails after all attempts", func(t *testing.T) {
+		calls := 0
+		profile, ok := probeIdentityWithRetries(func() (map[string]any, error) {
+			calls++
+			return nil, errors.New("down")
+		})
+		if ok {
+			t.Fatal("expected failure after all attempts")
+		}
+		if profile != nil {
+			t.Fatalf("expected nil profile on failure, got %v", profile)
+		}
+		if calls != identityProbeAttempts {
+			t.Fatalf("expected %d attempts, got %d", identityProbeAttempts, calls)
+		}
+	})
+}
+
+func TestBackfillIdentities(t *testing.T) {
+	t.Run("backfills empty identity and skips non-empty", func(t *testing.T) {
+		server := newTestServer(t)
+		keyA, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "ca", Bearer: "ba"}, "账号A", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "cb", Bearer: "bb"}, "账号B", "uid-b"); err != nil {
+			t.Fatal(err)
+		}
+
+		calls := 0
+		server.backfillIdentities(func(deepseek.Credentials) (string, string, bool) {
+			calls++
+			return "uid-a", "账号A", true
+		})
+
+		if got := server.credentialStore.AccountIdentities()[keyA]; got != "uid-a" {
+			t.Fatalf("expected backfilled identity uid-a, got %q", got)
+		}
+		if calls != 1 {
+			t.Fatalf("expected probe once for the empty-identity account, got %d", calls)
+		}
+	})
+
+	t.Run("leaves identity empty on probe failure", func(t *testing.T) {
+		server := newTestServer(t)
+		keyA, err := server.credentialStore.SaveWithIdentity(deepseek.Credentials{Cookie: "ca", Bearer: "ba"}, "账号A", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		server.backfillIdentities(func(deepseek.Credentials) (string, string, bool) {
+			return "", "", false
+		})
+
+		if got := server.credentialStore.AccountIdentities()[keyA]; got != "" {
+			t.Fatalf("expected identity to remain empty on failure, got %q", got)
+		}
+	})
 }
