@@ -27,6 +27,7 @@ const elements = {
   brandHome: document.getElementById("brand-home"),
   sidebarToggleButton: document.getElementById("sidebar-toggle-btn"),
   updatePill: document.getElementById("update-pill"),
+  brandVersion: document.getElementById("brand-version"),
   sessionList: document.getElementById("session-list"),
   sessionTitle: document.getElementById("session-title"),
   workspace: document.getElementById("workspace"),

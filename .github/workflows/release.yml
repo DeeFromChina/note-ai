@@ -91,7 +91,11 @@ jobs:
         run: |
           set -euo pipefail
           ./build.sh
-          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-macos-arm64.zip"
+          mkdir -p "dist/stage"
+          cp -R "dist/Note AI.app" "dist/stage/Note AI.app"
+          cp "assets/如何打开.txt" "dist/stage/如何打开.txt"
+          ditto -c -k --sequesterRsrc "dist/stage" "dist/NoteAI-macos-arm64.zip"
+          rm -rf "dist/stage"
           zip -j -q "dist/NoteAI-macos-arm64-cli.zip" "dist/note-ai-darwin-arm64"
 
       - name: Build amd64 assets
@@ -102,7 +106,11 @@ jobs:
         run: |
           set -euo pipefail
           ./build.sh
-          ditto -c -k --sequesterRsrc --keepParent "dist/Note AI.app" "dist/NoteAI-macos-amd64.zip"
+          mkdir -p "dist/stage"
+          cp -R "dist/Note AI.app" "dist/stage/Note AI.app"
+          cp "assets/如何打开.txt" "dist/stage/如何打开.txt"
+          ditto -c -k --sequesterRsrc "dist/stage" "dist/NoteAI-macos-amd64.zip"
+          rm -rf "dist/stage"
           zip -j -q "dist/NoteAI-macos-amd64-cli.zip" "dist/note-ai-darwin-amd64"
 
       - uses: actions/upload-artifact@v4

@@ -1,14 +1,22 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+
+	"noteai/internal/version"
 )
 
 // runLauncher 是 .app 的主入口语义：本身不常驻，只负责把服务拉起来再退出。
@@ -20,9 +28,23 @@ func runLauncher(host string, port int, dataDir string) {
 	}
 
 	if existing, ok := findRunningInstance(host, port); ok {
-		log.Println("note-ai already running, opening browser:", existing)
-		openInBrowser(existing)
-		return
+		running, known := fetchRunningVersion(existing)
+		if !known {
+			log.Println("note-ai already running (version unknown), opening browser:", existing)
+			openInBrowser(existing)
+			return
+		}
+		if running == version.Current() {
+			log.Println("note-ai already running, opening browser:", existing)
+			openInBrowser(existing)
+			return
+		}
+		log.Printf("note-ai v%s running, switching to v%s", running, version.Current())
+		if err := stopDaemon(existing); err != nil {
+			showAlert("Note AI 无法自动切换到新版本", "正在运行的旧版本未能自动关闭，请手动退出 Note AI 后重试。")
+			openInBrowser(existing)
+			return
+		}
 	}
 
 	url, err := spawnDaemon(host, port, dataDir)
@@ -31,6 +53,84 @@ func runLauncher(host string, port int, dataDir string) {
 		return
 	}
 	openInBrowser(url)
+}
+
+const daemonStopTimeout = 8 * time.Second
+
+func fetchRunningVersion(baseURL string) (string, bool) {
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	resp, err := client.Get(baseURL + "/api/version")
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", false
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var payload struct {
+		Current string `json:"current"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Current == "" {
+		return "", false
+	}
+	return payload.Current, true
+}
+
+func stopDaemon(baseURL string) error {
+	port := portFromURL(baseURL)
+	if port == "" {
+		return errors.New("无法从地址解析端口")
+	}
+	pid, err := listenerPID(port)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		return fmt.Errorf("关闭旧版本进程失败: %w", err)
+	}
+	if err := waitGone(baseURL, daemonStopTimeout); err != nil {
+		return err
+	}
+	return nil
+}
+
+func listenerPID(port string) (int, error) {
+	out, err := exec.Command("lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-t").Output()
+	if err != nil {
+		return 0, fmt.Errorf("定位运行中的 Note AI 进程失败: %w", err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return 0, errors.New("未找到监听端口的 Note AI 进程")
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return 0, fmt.Errorf("解析进程号失败: %w", err)
+	}
+	return pid, nil
+}
+
+func waitGone(baseURL string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	for time.Now().Before(deadline) {
+		resp, err := client.Get(baseURL + "/api/health")
+		if err != nil {
+			return nil
+		}
+		_ = resp.Body.Close()
+		time.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("旧版本未在限定时间内退出")
+}
+
+func portFromURL(baseURL string) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Port()
 }
 
 // spawnDaemon 以脱离会话的方式拉起后台服务，并等待它真正开始监听。

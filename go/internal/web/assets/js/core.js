@@ -16,6 +16,8 @@ const UI_TOGGLE_KEYS = {
   panel: "note-ai.ui.panel-collapsed",
 };
 
+const FIRST_RUN_GUIDE_KEY = "note-ai.ui.first-run-guide";
+
 function readStoredFlag(key) {
   try {
     return window.localStorage.getItem(key) === "1";
@@ -97,6 +99,17 @@ function enterApp() {
   switchView("talk");
   refreshPlugins();
   startComposerPolling();
+  maybeShowFirstRunGuide();
+}
+
+function maybeShowFirstRunGuide() {
+  if (readStoredFlag(FIRST_RUN_GUIDE_KEY)) return;
+  openConfirmModal(
+    "自动更新已启用",
+    "以后发现新版本会自动下载并安装，无需手动操作。若遇到系统拦截提示，右键点击 Note AI 图标选择「打开」即可。",
+    () => {},
+  );
+  writeStoredFlag(FIRST_RUN_GUIDE_KEY, true);
 }
 
 const UPDATE_RELEASE_URL = "https://github.com/DeeFromChina/note-ai/releases/latest";
@@ -113,6 +126,7 @@ async function checkForUpdates() {
     if (!payload) return;
     state.updateStatus = payload;
     renderUpdatePill();
+    renderBrandVersion();
   } catch (error) {
     // update check is best-effort and must never block the app
   }
@@ -130,6 +144,12 @@ function renderUpdatePill() {
   if (!payload.should_notify || !payload.has_update || !payload.latest) return;
   pill.textContent = `发现新版本 v${payload.latest}`;
   pill.hidden = false;
+}
+
+function renderBrandVersion() {
+  const current = state.updateStatus && state.updateStatus.current;
+  if (!current) return;
+  elements.brandVersion.textContent = current === "dev" ? "dev" : `v${current}`;
 }
 
 function onUpdatePillClick(event) {
@@ -170,6 +190,7 @@ async function checkUpdateNow() {
     const payload = await fetchUpdateStatus();
     state.updateStatus = payload;
     renderUpdatePill();
+    renderBrandVersion();
     if (!payload) {
       setBusy(false, "检查更新失败");
       return;
